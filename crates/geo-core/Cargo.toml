@@ -4,6 +4,7 @@ description = "Shared geometry, CRS and county types for Minnesota Subsurface Ex
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]
