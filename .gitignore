@@ -1,0 +1,6 @@
+/target
+
+# Downloaded and intermediate data (see docs/DATA_NOTES.md)
+/data/raw/
+/data/probe/
+/data/derived/

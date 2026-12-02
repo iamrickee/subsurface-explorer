@@ -1,0 +1,10 @@
+[package]
+name = "geo-core"
+description = "Shared geometry, CRS and county types for Minnesota Subsurface Explorer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
