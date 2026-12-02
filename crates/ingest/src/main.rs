@@ -1,0 +1,257 @@
+//! `ingest`: download source data with provenance, and (from M1) build county packages.
+//!
+//! ```text
+//! ingest fetch all                       # statewide sources + pilot counties
+//! ingest fetch statewide [--only cwi,surficial-geology]
+//! ingest fetch county "Otter Tail" [--quaternary-grids | --atlas-all]
+//! ingest verify                          # re-hash everything in data/manifest.json
+//! ```
+
+mod arcgis;
+mod convert;
+mod manifest;
+mod net;
+mod sources;
+mod tiff;
+mod util;
+mod zipr;
+
+use anyhow::{Result, anyhow, bail};
+use clap::{Parser, Subcommand};
+use geo_core::county::County;
+use sources::{CountyOpts, Ctx, Statewide};
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(name = "ingest", about = "Fetch and prepare Minnesota subsurface data")]
+struct Cli {
+    /// Data directory (holds raw/ and manifest.json).
+    #[arg(long, default_value = "data", global = true)]
+    data: PathBuf,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Download sources into data/raw and record them in data/manifest.json.
+    /// Files already present are verified and kept unless --refresh is given.
+    Fetch {
+        #[command(subcommand)]
+        what: Fetch,
+        /// Re-download even if a file is already present.
+        #[arg(long, global = true)]
+        refresh: bool,
+    },
+    /// Re-hash every manifest entry and report anything missing or changed.
+    Verify,
+    /// Convert atlas geodatabases to GeoTIFF/GeoJSON with GDAL in Docker (one-time, validation data).
+    Convert {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// Also convert Quaternary_grids.gdb if it is on disk.
+        #[arg(long)]
+        quaternary_grids: bool,
+        /// Re-convert files that already exist.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Delete local files and drop their manifest entries (paths relative to the data dir).
+    Forget {
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Fetch {
+    /// Statewide sources, then the pilot counties.
+    All {
+        #[command(flatten)]
+        opts: AtlasArgs,
+    },
+    /// Statewide sources (all of them, or a subset with --only).
+    Statewide {
+        #[arg(long, value_delimiter = ',', value_enum)]
+        only: Vec<Statewide>,
+    },
+    /// Per-county clips (DEM, MGS rasters) and atlas GIS data.
+    County {
+        /// County names, e.g. Dakota "Otter Tail".
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[command(flatten)]
+        opts: AtlasArgs,
+    },
+}
+
+#[derive(clap::Args)]
+struct AtlasArgs {
+    /// Also extract Quaternary_grids.gdb (the atlas unit grids; ~3 GB for Otter Tail).
+    #[arg(long)]
+    quaternary_grids: bool,
+    /// Extract every member of the atlas archives, including figures and map documents.
+    #[arg(long)]
+    atlas_all: bool,
+}
+
+impl From<&AtlasArgs> for CountyOpts {
+    fn from(a: &AtlasArgs) -> Self {
+        CountyOpts {
+            atlas_all: a.atlas_all,
+            quaternary_grids: a.quaternary_grids,
+        }
+    }
+}
+
+const ALL_STATEWIDE: [Statewide; 9] = [
+    Statewide::Cwi,
+    Statewide::CwiDocs,
+    Statewide::Boundaries,
+    Statewide::AtlasStatus,
+    Statewide::AtlasIndex,
+    Statewide::LidarIndex,
+    Statewide::StateRasters,
+    Statewide::BedrockGeology,
+    Statewide::SurficialGeology,
+];
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Verify => verify(&cli.data),
+        Cmd::Forget { paths } => forget(&cli.data, &paths),
+        Cmd::Convert {
+            names,
+            quaternary_grids,
+            force,
+        } => {
+            for n in &names {
+                let c = County::from_name(n).ok_or_else(|| anyhow!("unknown county {n:?}"))?;
+                convert::county(&cli.data, c, quaternary_grids, force)?;
+            }
+            Ok(())
+        }
+        Cmd::Fetch { what, refresh } => {
+            let mut ctx = Ctx::new(&cli.data, refresh)?;
+            let result = run_fetch(&mut ctx, &what);
+            // Save provenance for whatever completed, even on failure.
+            ctx.man.save()?;
+            result?;
+            println!("manifest: {} entries", ctx.man.entries().count());
+            Ok(())
+        }
+    }
+}
+
+fn run_fetch(ctx: &mut Ctx, what: &Fetch) -> Result<()> {
+    let (statewide, counties, opts): (Vec<Statewide>, Vec<County>, CountyOpts) = match what {
+        Fetch::All { opts } => (
+            ALL_STATEWIDE.to_vec(),
+            sources::PILOTS
+                .iter()
+                .map(|n| County::from_name(n).unwrap())
+                .collect(),
+            opts.into(),
+        ),
+        Fetch::Statewide { only } => (
+            if only.is_empty() {
+                ALL_STATEWIDE.to_vec()
+            } else {
+                only.clone()
+            },
+            vec![],
+            CountyOpts::default(),
+        ),
+        Fetch::County { names, opts } => {
+            let cs = names
+                .iter()
+                .map(|n| County::from_name(n).ok_or_else(|| anyhow!("unknown county {n:?}")))
+                .collect::<Result<Vec<_>>>()?;
+            (vec![], cs, opts.into())
+        }
+    };
+    for s in statewide {
+        sources::statewide(ctx, s)?;
+        ctx.man.save()?;
+    }
+    for c in counties {
+        sources::county(ctx, c, opts)?;
+        ctx.man.save()?;
+    }
+    Ok(())
+}
+
+fn verify(data: &Path) -> Result<()> {
+    let man = manifest::Manifest::load(data)?;
+    let (mut ok, mut bad) = (0u64, Vec::new());
+    let mut members_ok = 0u64;
+    for e in man.entries() {
+        let path = data.join(&e.path);
+        match util::sha256_file(&path) {
+            Err(_) => {
+                bad.push(format!("missing  {}", e.path));
+                continue;
+            }
+            Ok((size, sha)) if sha != e.sha256 || (e.members.is_none() && size != e.size) => {
+                bad.push(format!("changed  {}", e.path));
+                continue;
+            }
+            Ok(_) => ok += 1,
+        }
+        if e.members.is_some() {
+            // Listing TSV: check each extracted member against its archive CRC.
+            let text = std::fs::read_to_string(&path)?;
+            let mut lines = text.lines();
+            let root = lines
+                .next()
+                .and_then(|l| l.strip_prefix("#root\t"))
+                .map(|r| data.join("raw").join(r))
+                .ok_or_else(|| anyhow!("{}: no #root line", e.path))?;
+            for l in lines.skip(1) {
+                let f: Vec<&str> = l.split('\t').collect();
+                if f.len() < 7 || f[6] != "y" || f[0].ends_with('/') {
+                    continue;
+                }
+                let size: u64 = f[3].parse()?;
+                let crc = u32::from_str_radix(f[4], 16)?;
+                let Some(p) = zipr::safe_join(&root, f[0]) else {
+                    bad.push(format!("unsafe   {}", f[0]));
+                    continue;
+                };
+                match util::crc32_file(&p) {
+                    Ok(got) if got == (size, crc) => members_ok += 1,
+                    Ok(_) => bad.push(format!("changed  {}", p.display())),
+                    Err(_) => bad.push(format!("missing  {}", p.display())),
+                }
+            }
+        }
+    }
+    println!("{ok} manifest entries verified, {members_ok} archive members CRC-checked");
+    for b in &bad {
+        println!("  {b}");
+    }
+    if !bad.is_empty() {
+        bail!("{} problems", bad.len());
+    }
+    Ok(())
+}
+
+fn forget(data: &Path, paths: &[String]) -> Result<()> {
+    let mut man = manifest::Manifest::load(data)?;
+    for p in paths {
+        let full = data.join(p);
+        if man.get(&full).is_none() {
+            bail!("{p} is not in the manifest");
+        }
+        if full.is_file() {
+            let size = std::fs::metadata(&full)?.len();
+            std::fs::remove_file(&full)?;
+            println!("deleted {p} ({:.0} MB)", size as f64 / 1e6);
+        }
+        man.remove(&full);
+    }
+    man.save()?;
+    println!("manifest: {} entries", man.entries().count());
+    Ok(())
+}
