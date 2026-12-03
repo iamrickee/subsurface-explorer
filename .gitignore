@@ -4,3 +4,5 @@
 /data/raw/
 /data/probe/
 /data/derived/
+# Built packages are reproducible from raw data + data/mappings (ingest build).
+/data/processed/

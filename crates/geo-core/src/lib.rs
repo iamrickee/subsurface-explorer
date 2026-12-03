@@ -1,7 +1,11 @@
 //! Shared types for Minnesota Subsurface Explorer: projected bounding boxes,
-//! the working CRS, and the Minnesota county table.
+//! the working CRS, the Minnesota county table, raster grids and the county
+//! package formats.
 
 pub mod county;
+pub mod grid;
+pub mod pack;
+pub mod package;
 
 use serde::{Deserialize, Serialize};
 
