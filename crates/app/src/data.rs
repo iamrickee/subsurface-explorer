@@ -59,7 +59,40 @@ pub struct StateData {
     pub dem: Arc<Dem>,
     pub counties_mesh: Geology,
     pub counties: Vec<County>,
+    /// Rivers, roads, lakes (coarse, statewide), if published.
+    pub basemap: Basemap,
 }
+
+/// Base-map vectors of a package (state or county).
+#[derive(Default)]
+pub struct Basemap {
+    pub lines: Option<geo_core::package::Lines>,
+    pub water: Option<Geology>,
+}
+
+impl Basemap {
+    /// Decode whichever base-map files `get` can provide (`prefix` = "" or "state/").
+    fn load(prefix: &str, get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<Self> {
+        let lines = match get(&format!("{prefix}basemap/lines.bin")) {
+            Ok(b) => Some(
+                geo_core::package::Lines::decode(&b)
+                    .map_err(|e| format!("{prefix}basemap/lines.bin: {e}"))?,
+            ),
+            Err(_) => None,
+        };
+        let water = match get(&format!("{prefix}basemap/water.bin")) {
+            Ok(b) => {
+                Some(Geology::decode(&b).map_err(|e| format!("{prefix}basemap/water.bin: {e}"))?)
+            }
+            Err(_) => None,
+        };
+        Ok(Self { lines, water })
+    }
+}
+
+/// Optional state files (the base map): fetched if present.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub const STATE_OPTIONAL: [&str; 2] = ["state/basemap/lines.bin", "state/basemap/water.bin"];
 
 /// Files the state view needs, relative to the data root (fetched on the web).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -77,6 +110,7 @@ pub fn parse_state(base: &str, get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<
     let mesh = Geology::decode(&get("state/counties.bin")?)
         .map_err(|e| format!("state/counties.bin: {e}"))?;
     let manifest: Manifest = parse_json("manifest.json", &get("manifest.json")?)?;
+    let basemap = Basemap::load("state/", &get)?;
     let o = meta.origin;
     let mut counties = Vec::new();
     for (u, slug) in mesh.unit_code.iter().enumerate() {
@@ -123,6 +157,7 @@ pub fn parse_state(base: &str, get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<
         dem: Arc::new(dem),
         counties_mesh: mesh,
         counties,
+        basemap,
     })
 }
 
@@ -154,6 +189,8 @@ pub struct CountyData {
     pub texture: Option<Arc<engine::texture::TextureModel>>,
     /// Wells the bedrock surface was fitted to.
     pub bedrock_wells: KdTree,
+    /// Rivers, roads, lakes within the package extent, if built.
+    pub basemap: Basemap,
 }
 
 /// The baked layer cake: the reference unit's top and every unit's thickness.
@@ -176,6 +213,11 @@ pub fn county_files(meta: &Meta) -> Vec<String> {
     for s in &meta.surfaces {
         v.push(format!("surfaces/{}", s.mean_file));
         v.push(format!("surfaces/{}", s.sd_file));
+    }
+    for f in &meta.files {
+        if f.name.starts_with("basemap/") {
+            v.push(f.name.clone());
+        }
     }
     v
 }
@@ -270,6 +312,11 @@ pub fn parse_county(
             t.shrink,
         )))
     });
+    let basemap = if meta.files.iter().any(|f| f.name.starts_with("basemap/")) {
+        Basemap::load("", file)?
+    } else {
+        Basemap::default()
+    };
     let (tops, _) = engine::bedrock::observations(&wells, &picks);
     let bedrock_wells = KdTree::new(&tops.iter().map(|o| o.p).collect::<Vec<_>>());
     let logged_row: Vec<usize> = (0..wells.len())
@@ -291,6 +338,7 @@ pub fn parse_county(
         column,
         texture,
         bedrock_wells,
+        basemap,
     })
 }
 

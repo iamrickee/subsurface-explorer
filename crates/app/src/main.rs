@@ -3,7 +3,7 @@
 //! Natively:
 //!
 //! ```text
-//! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--bench] [--fullscreen] [--screenshot FILE.png]
+//! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--well ID] [--bench] [--fullscreen] [--screenshot FILE.png]
 //! ```
 //!
 //! `--data` is the processed-data directory (default `data/processed`, built
@@ -11,14 +11,17 @@
 //! runs a scripted pan/zoom tour with vsync off, prints frame-time statistics
 //! and exits. `--camera` starts centred on easting E, northing N (UTM 15N) at
 //! MPP metres per point. `--screenshot` saves the window once everything has
-//! loaded, then exits.
+//! loaded, then exits. `--well` opens the well inspector on that CWI well.
 //!
 //! On the web (`trunk serve`), the data is fetched from `data/` next to the
-//! page (see `ingest publish`), and `?county=NAME` opens a county.
+//! page (see `ingest publish`), and the query string restores a shared view
+//! (`?county=NAME&line=E,N;E,N&ve=&buf=&constrained=1&well=ID`).
 
+mod about;
 mod app;
 mod bench;
 mod data;
+mod inspector;
 mod png;
 mod section_ui;
 #[cfg(target_arch = "wasm32")]
@@ -45,6 +48,10 @@ fn args() -> Result<Args, String> {
             camera: None,
             section: None,
             export: None,
+            ve: None,
+            buffer: None,
+            constrained: false,
+            well: None,
         },
         fullscreen: false,
     };
@@ -55,6 +62,14 @@ fn args() -> Result<Args, String> {
             "--county" => a.opts.county = Some(it.next().ok_or("--county needs a name")?),
             "--bench" => a.opts.bench = true,
             "--fullscreen" => a.fullscreen = true,
+            "--well" => {
+                a.opts.well = Some(
+                    it.next()
+                        .ok_or("--well needs a CWI id")?
+                        .parse()
+                        .map_err(|e| format!("--well: {e}"))?,
+                )
+            }
             "--export" => {
                 a.opts.export = Some(it.next().ok_or("--export needs FILE.svg or FILE.png")?)
             }
@@ -92,7 +107,7 @@ fn args() -> Result<Args, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "usage: subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--bench] [--fullscreen] [--screenshot FILE.png]"
+                    "usage: subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--well ID] [--bench] [--fullscreen] [--screenshot FILE.png]"
                 );
                 std::process::exit(0);
             }
@@ -185,23 +200,11 @@ fn main() {
                 return;
             }
         };
-        // `?county=Dakota` opens a county straight away.
-        let county = web_sys::window()
+        // The view from a shared link: county, section line, settings, well.
+        let search = web_sys::window()
             .and_then(|w| w.location().search().ok())
-            .and_then(|q| {
-                q.trim_start_matches('?').split('&').find_map(|kv| {
-                    kv.strip_prefix("county=")
-                        .map(|v| v.replace("%20", " ").replace('+', " "))
-                })
-            });
-        let opts = app::Options {
-            county,
-            bench: false,
-            screenshot: None,
-            camera: None,
-            section: None,
-            export: None,
-        };
+            .unwrap_or_default();
+        let opts = app::parse_query(&search);
         let canvas = doc
             .get_element_by_id("map")
             .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())

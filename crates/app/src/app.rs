@@ -1,8 +1,10 @@
 //! The map application: a state view of all 87 counties over a shaded-relief
 //! base, and a county view that streams the county's 10 m terrain.
 
+use crate::about;
 use crate::bench::{self, Bench};
 use crate::data::{CountyData, Pending, StateData};
+use crate::inspector;
 use crate::section_ui::{self, SectionTool};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use geo_core::Bbox;
@@ -17,6 +19,12 @@ const COUNTIES_MESH: usize = 0;
 /// Minnesota the DEM only lacks data over large lakes.
 const COUNTIES_WATER: usize = 1;
 const WATER: [f32; 3] = [0.64, 0.76, 0.86];
+/// Mapped lakes and wide rivers (drawn over the terrain).
+const LAKE: [f32; 3] = [0.55, 0.70, 0.86];
+const STATE_WATER: usize = 2;
+const COUNTY_WATER: usize = 3;
+const STATE_LINES: usize = 0;
+const COUNTY_LINES: usize = 1;
 /// Texture slots (tiles) per terrain layer. The state pyramid has ~140 tiles in
 /// all; a county view needs at most ~100 at once on a 4K screen.
 const STATE_SLOTS: u32 = 192;
@@ -92,6 +100,18 @@ pub struct App {
     ppp: f32,
     section: SectionTool,
     show_wells: bool,
+    show_water: bool,
+    show_roads: bool,
+    /// For installing a county's base-map meshes when it opens.
+    render_state: eframe::egui_wgpu::RenderState,
+    /// The well open in the inspector (row in the county's wells).
+    inspect: Option<usize>,
+    /// Well to open once the county has loaded (from the URL or command line).
+    start_well: Option<u32>,
+    /// The view as a URL query (kept in the address bar on the web).
+    url: String,
+    /// The "Data and model" panel is open.
+    show_about: bool,
     /// Graphics backend in use (e.g. "WebGPU", "WebGL2", "Vulkan").
     backend: String,
     start_section: Option<Vec<[f64; 2]>>,
@@ -111,6 +131,30 @@ pub struct Options {
     pub section: Option<Vec<[f64; 2]>>,
     /// Export that section (.svg or .png) once it is drawn, then exit.
     pub export: Option<String>,
+    /// Section settings: vertical exaggeration (None = fit), well buffer (m),
+    /// and whether to honour wells that stop in sediment.
+    pub ve: Option<f32>,
+    pub buffer: Option<f64>,
+    pub constrained: bool,
+    /// Open this well (CWI id) in the inspector once the county loads.
+    pub well: Option<u32>,
+}
+
+impl Options {
+    pub fn none() -> Self {
+        Self {
+            county: None,
+            bench: false,
+            screenshot: None,
+            camera: None,
+            section: None,
+            export: None,
+            ve: None,
+            buffer: None,
+            constrained: false,
+            well: None,
+        }
+    }
 }
 
 /// A pending `--screenshot`.
@@ -142,7 +186,15 @@ impl App {
         gpu.set_overlay(&rs.device, COUNTIES_MESH, &verts, &idx);
         gpu.set_overlay(&rs.device, COUNTIES_WATER, &verts, &idx);
         let (state_slots, county_slots, srgb) = (gpu.capacity(0), gpu.capacity(1), gpu.srgb());
+        if let Some(l) = &state.basemap.lines {
+            gpu.set_lines(&rs.device, STATE_LINES, &render::line_instances(l));
+        }
+        if let Some(w) = &state.basemap.water {
+            let (v, i) = render::overlay_mesh(w);
+            gpu.set_overlay(&rs.device, STATE_WATER, &v, &i);
+        }
         rs.renderer.write().callback_resources.insert(gpu);
+        let render_state = rs.clone();
 
         let mut minnesota = Bbox::empty();
         for c in &state.counties {
@@ -207,6 +259,9 @@ impl App {
             open_on_start,
             start_camera: opts.camera,
             start_section: opts.section,
+            start_well: opts.well,
+            url: String::new(),
+            show_about: false,
             export: opts.export.map(|p| (p, false)),
             shot: opts.screenshot.map(|path| Shot {
                 path,
@@ -216,8 +271,12 @@ impl App {
             }),
             map_size: [1.0, 1.0],
             ppp: 1.0,
-            section: SectionTool::default(),
+            section: SectionTool::with_settings(opts.ve, opts.buffer, opts.constrained),
             show_wells: true,
+            show_water: true,
+            show_roads: true,
+            render_state,
+            inspect: None,
             backend,
         })
     }
@@ -255,6 +314,7 @@ impl App {
 
     fn back_to_state(&mut self, now: f64) {
         self.section.reset();
+        self.inspect = None;
         self.open = None;
         self.pending = None;
         self.focus = None;
@@ -274,6 +334,27 @@ impl App {
         match r {
             Ok(d) => {
                 self.section.reset();
+                self.inspect = None;
+                {
+                    let rs = &self.render_state;
+                    let mut r = rs.renderer.write();
+                    if let Some(gpu) = r.callback_resources.get_mut::<MapGpu>() {
+                        let segs = d
+                            .basemap
+                            .lines
+                            .as_ref()
+                            .map(render::line_instances)
+                            .unwrap_or_default();
+                        gpu.set_lines(&rs.device, COUNTY_LINES, &segs);
+                        let (v, i) = d
+                            .basemap
+                            .water
+                            .as_ref()
+                            .map(render::overlay_mesh)
+                            .unwrap_or_default();
+                        gpu.set_overlay(&rs.device, COUNTY_WATER, &v, &i);
+                    }
+                }
                 self.open = Some(OpenCounty {
                     idx,
                     layer: TerrainLayer::new(
@@ -396,6 +477,9 @@ impl eframe::App for App {
             if let Some(l) = self.start_section.take() {
                 self.section.set_line(l);
             }
+            if let Some(id) = self.start_well.take() {
+                self.inspect = o.data.wells.id.iter().position(|&w| w == id);
+            }
             self.section.update(&o.data);
         }
 
@@ -412,7 +496,24 @@ impl eframe::App for App {
                 .min_size(200.0)
                 .show(ui, |ui| self.section.panel(ui, &o.data, &name));
         }
+        if let Some(r) = self.section.clicked_well.take() {
+            self.inspect = Some(r);
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| self.map(ui, now));
+        if let Some(o) = &self.open {
+            inspector::window(
+                &ctx,
+                &mut self.inspect,
+                &o.data,
+                self.section.honour_constraints,
+            );
+        }
+        about::window(
+            &ctx,
+            &mut self.show_about,
+            &self.state,
+            self.open.as_ref().map(|o| &o.data),
+        );
 
         if let Some(b) = &mut self.bench {
             match b.after_frame(
@@ -426,6 +527,7 @@ impl eframe::App for App {
         }
         self.screenshot_step(&ctx);
         self.export_step(&ctx);
+        self.sync_url();
         if self.flight.is_some()
             || self.loading()
             || self.bench.is_some()
@@ -473,6 +575,15 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button("Display", |ui| self.display_menu(ui));
+                    ui.toggle_value(&mut self.show_about, "Data and model");
+                    if cfg!(target_arch = "wasm32")
+                        && ui
+                            .button("Copy link")
+                            .on_hover_text("A link to this view: county, section line and inspected well")
+                            .clicked()
+                    {
+                        ui.ctx().copy_text(self.view_link());
+                    }
                     if let Some(e) = self.error.clone() {
                         if ui.small_button("✕").clicked() {
                             self.error = None;
@@ -486,6 +597,8 @@ impl App {
 
     fn display_menu(&mut self, ui: &mut egui::Ui) {
         ui.checkbox(&mut self.show_wells, "Wells (county view, zoomed in)");
+        ui.checkbox(&mut self.show_water, "Rivers and lakes");
+        ui.checkbox(&mut self.show_roads, "Roads");
         ui.separator();
         let s = &mut self.shading;
         ui.add(egui::Slider::new(&mut s.hillshade, 0.0..=1.0).text("Hillshade"));
@@ -823,7 +936,17 @@ impl App {
                 .iter()
                 .position(|c| c.contains(w[0], w[1]))
         });
+        // A click on a well (when they're shown) opens the inspector.
         if resp.clicked()
+            && !section_used
+            && !self.section.drawing
+            && self.show_wells
+            && self.cam.mpp <= 40.0
+            && let (Some(o), Some(p)) = (&self.open, resp.interact_pointer_pos())
+            && let Some(row) = inspector::pick(&o.data, &self.cam, centre, p, 7.0)
+        {
+            self.inspect = Some(row);
+        } else if resp.clicked()
             && !section_used
             && !self.section.drawing
             && let Some(h) = self.hovered
@@ -874,7 +997,28 @@ impl App {
         let mut water = fills;
         water.colors = [premul(WATER, 1.0); render::gpu::OVERLAY_GROUPS];
         fr.underlays.push((COUNTIES_WATER, Arc::new(water)));
+        if self.show_water {
+            let water = |origin: [f64; 3]| {
+                let mut u = fills;
+                u.offset = [
+                    (origin[0] - self.cam.center[0]) as f32,
+                    (origin[1] - self.cam.center[1]) as f32,
+                ];
+                u.colors = [premul(LAKE, 1.0); render::gpu::OVERLAY_GROUPS];
+                Arc::new(u)
+            };
+            if self.state.basemap.water.is_some() {
+                fr.overlays
+                    .push((STATE_WATER, water(self.state.meta.origin)));
+            }
+            if let Some(o) = &self.open
+                && o.data.basemap.water.is_some()
+            {
+                fr.overlays.push((COUNTY_WATER, water(o.data.meta.origin)));
+            }
+        }
         fr.overlays.push((COUNTIES_MESH, Arc::new(fills)));
+        self.push_lines(&mut fr, half, px_m);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(222, 226, 230));
         painter.add(map_callback(rect, fr));
@@ -883,6 +1027,16 @@ impl App {
         if let Some(o) = &self.open {
             if self.show_wells {
                 draw_wells(&painter, &self.cam, centre, rect, &o.data);
+            }
+            if let Some(r) = self.inspect {
+                let q = [
+                    f64::from(o.data.wells.x[r]) + o.data.meta.origin[0],
+                    f64::from(o.data.wells.y[r]) + o.data.meta.origin[1],
+                ];
+                let s = self.cam.screen_of(q);
+                let pos = Pos2::new(centre.x + s[0], centre.y + s[1]);
+                painter.circle_stroke(pos, 8.0, Stroke::new(2.5, Color32::WHITE));
+                painter.circle_stroke(pos, 8.0, Stroke::new(1.0, Color32::from_rgb(220, 40, 40)));
             }
             self.section
                 .draw_map(&painter, &self.cam, centre, &o.data, resp.hover_pos());
@@ -1183,5 +1337,199 @@ impl App {
         }
         self.export = None;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+impl App {
+    /// Rivers and roads: the coarse statewide lines everywhere except inside
+    /// an open county's package, where its detailed lines are drawn instead.
+    fn push_lines(&self, fr: &mut MapFrame, half: [f32; 2], px_m: f64) {
+        let mut colors = [[0.0f32; 4]; render::gpu::LINE_CLASSES];
+        let mut widths = [[0.0f32; 4]; render::gpu::LINE_CLASSES / 4];
+        let zoomed_out = self.cam.mpp > 250.0;
+        if self.show_water {
+            colors[0] = premul([0.24, 0.45, 0.72], if zoomed_out { 0.75 } else { 1.0 });
+            widths[0][0] = if zoomed_out { 0.9 } else { 1.8 };
+        }
+        if self.show_roads {
+            colors[1] = premul([0.50, 0.26, 0.20], 0.9);
+            colors[2] = premul([0.36, 0.32, 0.30], 0.75);
+            widths[0][1] = if zoomed_out { 1.0 } else { 2.0 };
+            widths[0][2] = if zoomed_out { 0.0 } else { 1.1 };
+        }
+        let rel = |o: [f64; 3]| {
+            [
+                (o[0] - self.cam.center[0]) as f32,
+                (o[1] - self.cam.center[1]) as f32,
+            ]
+        };
+        let make = |origin: [f64; 3], exclude: [f32; 4]| {
+            Arc::new(render::LineUniform {
+                offset: rel(origin),
+                half,
+                params: [px_m as f32, if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0],
+                exclude,
+                colors,
+                widths,
+            })
+        };
+        // An empty box (xmin > xmax) excludes nothing.
+        let mut exclude = [1.0, 1.0, 0.0, 0.0];
+        if let Some(o) = &self.open
+            && o.data.basemap.lines.is_some()
+        {
+            let e = o.data.meta.extent;
+            exclude = [
+                (e.xmin - self.cam.center[0]) as f32,
+                (e.ymin - self.cam.center[1]) as f32,
+                (e.xmax - self.cam.center[0]) as f32,
+                (e.ymax - self.cam.center[1]) as f32,
+            ];
+            fr.lines
+                .push((COUNTY_LINES, make(o.data.meta.origin, [1.0, 1.0, 0.0, 0.0])));
+        }
+        if self.state.basemap.lines.is_some() {
+            fr.lines
+                .insert(0, (STATE_LINES, make(self.state.meta.origin, exclude)));
+        }
+    }
+}
+
+impl App {
+    /// The current view as a URL query: county, section line, section
+    /// settings and the inspected well. Parsed back by `parse_query`.
+    fn view_query(&self) -> String {
+        let mut q = Vec::new();
+        if let Some(f) = self.focus {
+            q.push(format!("county={}", self.state.counties[f].slug));
+        }
+        if self.section.line.len() >= 2 {
+            let pts: Vec<String> = self
+                .section
+                .line
+                .iter()
+                .map(|p| format!("{:.0},{:.0}", p[0], p[1]))
+                .collect();
+            q.push(format!("line={}", pts.join(";")));
+            if !self.section.ve_auto {
+                q.push(format!("ve={:.0}", self.section.ve));
+            }
+            if (self.section.buffer_m - 300.0).abs() > 0.5 {
+                q.push(format!("buf={:.0}", self.section.buffer_m));
+            }
+            if self.section.honour_constraints {
+                q.push("constrained=1".into());
+            }
+        }
+        if let (Some(r), Some(o)) = (self.inspect, &self.open) {
+            q.push(format!("well={}", o.data.wells.id[r]));
+        }
+        q.join("&")
+    }
+
+    /// Keep the address bar in step with the view (web), so it can be shared.
+    fn sync_url(&mut self) {
+        let q = self.view_query();
+        if q == self.url {
+            return;
+        }
+        self.url = q;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(w) = web_sys::window()
+            && let Ok(h) = w.history()
+        {
+            let path = w.location().pathname().unwrap_or_default();
+            let url = if self.url.is_empty() {
+                path
+            } else {
+                format!("{path}?{}", self.url)
+            };
+            let _ = h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
+        }
+    }
+
+    /// A shareable link to the current view (web: this page's address).
+    fn view_link(&self) -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let w = web_sys::window();
+            let base = w
+                .as_ref()
+                .and_then(|w| {
+                    let l = w.location();
+                    Some(format!("{}{}", l.origin().ok()?, l.pathname().ok()?))
+                })
+                .unwrap_or_default();
+            if self.url.is_empty() {
+                base
+            } else {
+                format!("{base}?{}", self.url)
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            format!("?{}", self.url)
+        }
+    }
+}
+
+/// Parse a view query (`county=…&line=e,n;e,n&ve=…&buf=…&constrained=1&well=…`).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn parse_query(q: &str) -> Options {
+    let mut o = Options::none();
+    for kv in q.trim_start_matches('?').split('&') {
+        let Some((k, v)) = kv.split_once('=') else {
+            continue;
+        };
+        let v = v
+            .replace("%20", " ")
+            .replace('+', " ")
+            .replace("%3B", ";")
+            .replace("%2C", ",");
+        match k {
+            "county" => o.county = Some(v),
+            "line" => {
+                let pts: Vec<[f64; 2]> = v
+                    .split(';')
+                    .filter_map(|p| {
+                        let (a, b) = p.split_once(',')?;
+                        Some([a.trim().parse().ok()?, b.trim().parse().ok()?])
+                    })
+                    .collect();
+                if pts.len() >= 2 {
+                    o.section = Some(pts);
+                }
+            }
+            "ve" => o.ve = v.parse().ok(),
+            "buf" => o.buffer = v.parse().ok(),
+            "constrained" => o.constrained = v == "1",
+            "well" => o.well = v.parse().ok(),
+            _ => {}
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn queries_parse_back() {
+        let o = parse_query(
+            "?county=Otter_Tail&line=480000,4966000;516000,4936000&ve=25&buf=500&constrained=1&well=408180",
+        );
+        assert_eq!(o.county.as_deref(), Some("Otter_Tail"));
+        assert_eq!(
+            o.section,
+            Some(vec![[480000.0, 4966000.0], [516000.0, 4936000.0]])
+        );
+        assert_eq!(
+            (o.ve, o.buffer, o.constrained, o.well),
+            (Some(25.0), Some(500.0), true, Some(408180))
+        );
+        let o = parse_query("county=Dakota&line=1,2");
+        assert_eq!(o.section, None);
+        assert_eq!(parse_query("").county, None);
     }
 }

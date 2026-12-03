@@ -52,7 +52,7 @@ Feature service paging: when the transfer limit is hit, the server returns *fewe
 Not downloaded yet (on purpose):
 - **The other 51 atlases (~76 GB).** C: has about 200 GB free. Each atlas's file list is already indexed, so we can pull any county on demand.
 - **County Geologic Atlas Part B (DNR hydrogeology).** Optional, and not needed for the model.
-- **Hydrography and roads for the base map** (needed at M2). Proposed sources, chosen for their licence terms:
+- **Hydrography and roads for the base map.** Fetched at M7 (§12). The sources, chosen for their licence terms:
   - **Water: NHD-MN.** The state hosts it at `enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer`. It's federal public-domain data; acknowledgment is requested.
   - **Not the DNR Hydrography Dataset.** It's authoritative, but its Commons record says "License: None", the same open question as the lidar.
   - **Roads: Census TIGER/Line primary and secondary roads** (federal, public domain). No statewide MnDOT roads layer turned up on the Commons search.
@@ -211,6 +211,8 @@ The layer has 92 rows for 87 counties. Hennepin, Olmsted, Washington, and Winona
 | MGS D-03/D-04/D-05/D-01 | "There are no restrictions with the use of this data. Please reference the Minnesota Geological Survey." | Attribute MGS. |
 | Lidar DEM (MnGeo/MnTopo) | Commons: "See Disclaimer field." No specific license (as the spec anticipated). Public state data. | Attribute "Minnesota IT Services / MnGeo, Statewide Seamless Lidar DEM (2nd generation, 2021–2024)". **TODO: email gisinfo.mngeo@state.mn.us to confirm.** |
 | County boundaries | "Best suited for general reference only." | Attribute MnGeo / Minnesota Geospatial Commons. |
+| NHD (rivers, lakes) | Federal, public domain; acknowledgment requested. Served by MPCA. | Attribute "U.S. Geological Survey, National Hydrography Dataset (via the Minnesota Pollution Control Agency)". |
+| TIGER/Line roads | Federal, public domain. | Attribute "U.S. Census Bureau, TIGER/Line". |
 
 ---
 
@@ -246,7 +248,7 @@ Bedrock formation coding in the two downloaded pilots (count of coded intervals)
 2. ~~Confirm the Quaternary modelling change in §2.~~ **Decided 2026-12-02:** the owner accepted the texture/probability model. Dakota is confirmed as pilot 1, and Otter Tail as pilot 2 (atlas C-55, FGDB only, 1.8 GB zip; 14,393 wells, 5,312 reaching bedrock).
 3. Lidar licence: the owner is emailing MnGeo (draft in `docs/email_mngeo_lidar.md`, covers both DEM generations). This blocks only the public web release (M6). The 1st-generation DEM (§4) comes from the same publisher, so the same email should cover it.
 4. ~~Turn the probe scripts into `ingest fetch`.~~ Done 2026-12-02 (§1a).
-5. Base map: NHD-MN and TIGER/Line proposed (§1). **Not fetched at M2 (2026-12-03):** the M2 map is hillshade, county lines and a water fill for lakes the DEM leaves empty (§11), which meets the M2 criteria; rivers and roads are still wanted for orientation. **Decided 2026-12-03:** the owner agreed to add them in M7 (polish).
+5. Base map: NHD-MN and TIGER/Line proposed (§1). **Not fetched at M2 (2026-12-03):** the M2 map is hillshade, county lines and a water fill for lakes the DEM leaves empty (§11), which meets the M2 criteria; rivers and roads are still wanted for orientation. **Decided 2026-12-03:** the owner agreed to add them in M7 (polish). **Done in M7 (2026-12-03):** see §12.
 6. ~~M1 mapping review.~~ **Done 2026-12-03:** the owner reviewed both mappings; packages rebuilt and both pilots pruned (3.76 GB freed).
 7. For M5: the atlas Cambrian tops below the Jordan (Tunnel City, Wonewoc, Eau Claire, Mt. Simon) sit 2–5 m *below* our CWI picks, compared with about 0.4 m for the units above (§10). Find out why (different contact definitions? geophysical picks?) before scoring against them.
 8. ~~Use wells that end in sediment.~~ **Done in M5 (2026-12-03):** as truncated-normal pseudo-observations; the constrained bedrock surface is baked next to the tops-only one and offered in the app (docs/VALIDATION.md, docs/METHOD.md). Before that: Fitted to the tops alone, every method violates about 16% of Dakota's 5,075 such constraints, by a median of about 5 m (docs/VALIDATION.md). Otter Tail has 15,375 of them against only 69 clean bedrock tops, so its bedrock model depends on using them.
@@ -371,3 +373,30 @@ The upper units agree to about 0.4 m, which confirms the chain. The deeper Cambr
 - Coverage inside Minnesota is 99.78%. The remaining NoData is large lakes (Mille Lacs, Leech, and others), which the app draws as water.
 
 **County view.** The county DEMs need none of this: their lakes are hydro-flattened surfaces with data, and their RefChecks (§10) agree with the atlas.
+
+## 12. Rivers, lakes and roads (M7, 2026-12-03)
+
+`fetch statewide --only basemap` downloads five layers into `raw/basemap/` (48 MB of GeoJSON in 34 pages). Each request is filtered on the server and generalised to 10 m (`maxAllowableOffset`), and the filter is part of the manifest record, so changing it refetches.
+
+| Layer | Source | Filter |
+|---|---|---|
+| `nhd_rivers` | NHD flowlines (MPCA FeatureServer layer 5) | `gnis_name LIKE '%River%'` |
+| `nhd_lakes` | NHD waterbodies (layer 14) | lakes and reservoirs (`ftype` 390, 436) over 5 ha |
+| `nhd_river_areas` | NHD areas (layer 16) | wide rivers mapped as polygons (`ftype` 460) |
+| `tiger_primary_roads` | TIGERweb Transportation layer 2 | the state's bounding box |
+| `tiger_secondary_roads` | TIGERweb Transportation layer 6 | the state's bounding box |
+
+**Why a name filter for rivers.** Unfiltered, the flowline layer is 372,946 features (about 690 MB): every ditch and unnamed creek. Named rivers are about 32,000, which is what a base map needs for orientation.
+
+`ingest basemap` packs them into `basemap/lines.bin` (rivers and roads, a `Lines` section) and `basemap/water.bin` (lakes and river areas, a `Geology` with units lake and river) for the state and for each county. It reads only `raw/basemap/` and the built package, so it works on pruned counties.
+
+| | State | County |
+|---|---|---|
+| Line simplification | 100 m (rivers, primary roads), 150 m (secondary roads) | 5 m |
+| Polygon simplification | 100 m, islands dropped | 5 m, islands kept |
+| Kept | rivers whose named length in Minnesota is ≥ 40 km; lakes ≥ 10 km²; river areas ≥ 2 km²; only features touching Minnesota | everything inside the county extent |
+| Size | 1.4 MB | 0.3 MB (Dakota), 0.7 MB (Otter Tail) |
+
+The first state build was 6.5 MB, over the 8 MB state-view budget once the terrain is counted. The thresholds above bring it to 1.4 MB. The package's `meta.json` lists the files, the sources and the two attribution lines, and the Data and model panel in the app shows them.
+
+**Known gap.** Streams without "River" in their name, such as named creeks, are not drawn.

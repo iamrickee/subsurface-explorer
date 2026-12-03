@@ -1,4 +1,4 @@
-# The web build (M6)
+# The web build (M6, M7)
 
 The same app runs in the browser: one Rust codebase, built with Trunk to WebAssembly. It loads
 its data from static files and draws with WebGPU, falling back to WebGL2.
@@ -31,11 +31,30 @@ answered.
 | Sand-and-gravel shading | 220 × 140 grid on a background thread | 120 × 80 grid on the main thread, once the line stops moving |
 | Kriging and baking | rayon, in parallel | not needed: the app only samples baked grids |
 | Exports | written to `exports/` | offered as downloads |
-| Opening a county | `--county NAME` | `?county=NAME` in the URL |
+| Opening a view | `--county`, `--section`, `--well` | the URL's query string (below) |
 
 The engine compiles to `wasm32-unknown-unknown` without its `parallel` feature, and the app
 uses the same section-sampling code on both. In single-threaded WASM, a 54 km section across
 Dakota sampled in 2.2 ms.
+
+## Shareable links
+
+The address bar follows the view, so a link reopens what the sender saw. The app rewrites it with
+`history.replaceState` whenever the view changes (no new history entries), and **Copy link** in
+the top bar copies it.
+
+| Parameter | Meaning | Example |
+|---|---|---|
+| `county` | The open county, with `_` for spaces | `county=Otter_Tail` |
+| `line` | Section vertices, easting,northing in UTM 15N metres, `;` between them | `line=480000,4966000;516000,4936000` |
+| `ve` | Vertical exaggeration | `ve=20` |
+| `buf` | Wells within this many metres of the line | `buf=500` |
+| `constrained` | `1`: the bedrock surface that honours wells ending in sediment | `constrained=1` |
+| `well` | The CWI well open in the inspector | `well=408180` |
+| `renderer` | `webgl` forces the WebGL2 fallback | `renderer=webgl` |
+
+Unknown or malformed parameters are ignored, so an old link still opens the state map. The map
+camera isn't stored: the app frames the section, or the county, as it opens.
 
 ## Graphics: WebGPU first, WebGL2 fallback
 
@@ -65,6 +84,9 @@ render crate's GPU tests now also run on wgpu's native OpenGL backend.
 | Default (WebGPU) | State map and Dakota render; status bar "WebGPU · 60 fps". |
 | Drawing a section with real mouse events | "Draw section" clicked, a 54 km line dragged across Dakota: the section appears (formations, sand-and-gravel shading, 123 wells), sampled in 2.2 ms. |
 | `?renderer=webgl` (WebGL2) | State map and Dakota render identically; no WebGL errors in the console. |
+| Shared link `?county=Dakota&line=…&well=408180` | Dakota opens with the section drawn and the inspector on that well. |
+| URL follows the view | After drawing a line, the address bar reads `?county=Dakota&line=479761,4959004;513369,4932117`. |
+| Data and model panel | Opens over the map, with sources, licences and held-out scores. |
 | No WebGPU and no WebGL | The page explains that the browser needs WebGPU or WebGL2, instead of staying blank. |
 
 **Not tested:** Firefox and Safari (not installed here); real mobile devices; a deployed host.
@@ -75,16 +97,16 @@ runs use real time.
 
 | Download | Size | Budget |
 |---|---|---|
-| App: WASM | 7.15 MB raw; 2.82 MB gzip; 2.04 MB Brotli | 3 MB compressed |
+| App: WASM | 7.27 MB raw; 2.87 MB gzip; 2.07 MB Brotli | 3 MB compressed |
 | App: JS glue | 156 KB raw; 23 KB gzip | |
-| State view: manifest, 250 m terrain, 87 county outlines | 5.4 MB | 8 MB |
-| Dakota County package: terrain 42.2 MB; wells, logs and model surfaces 7.4 MB | 49.6 MB | 100 MB |
-| Otter Tail County package: terrain 90.3 MB; wells, logs and model surfaces 3.8 MB | 94.1 MB | 100 MB |
+| State view: manifest, 250 m terrain, 87 county outlines, rivers, lakes and roads | 6.9 MB | 8 MB |
+| Dakota County package: terrain 42.2 MB; wells, logs and model surfaces 7.4 MB; rivers, lakes and roads 0.3 MB | 50.0 MB | 100 MB |
+| Otter Tail County package: terrain 90.3 MB; wells, logs and model surfaces 3.8 MB; rivers, lakes and roads 0.7 MB | 94.9 MB | 100 MB |
 
 `ingest publish` checks the data rows against these budgets on every publish. For a visitor on a
 50 Mbit/s connection:
 
-- **First map:** about 1.3 s (2.8 MB of compressed WASM plus 5.4 MB of state data).
+- **First map:** about 1.6 s (2.9 MB of compressed WASM plus 6.9 MB of state data).
 - **Dakota:** about 8 s more.
 - **Otter Tail:** about 15 s more.
 

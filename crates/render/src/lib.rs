@@ -13,7 +13,10 @@ pub mod gpu;
 pub mod terrain;
 
 pub use camera::Camera;
-pub use gpu::{MapFrame, MapGpu, OverlayUniform, OverlayVertex, Shading, map_callback};
+pub use gpu::{
+    LineInstance, LineUniform, MapFrame, MapGpu, OverlayUniform, OverlayVertex, Shading,
+    map_callback,
+};
 pub use terrain::{LayerStats, TerrainLayer};
 
 use geo_core::package::Geology;
@@ -37,4 +40,22 @@ pub fn overlay_mesh(g: &Geology) -> (Vec<OverlayVertex>, Vec<u32>) {
         })
         .collect();
     (vertices, g.tris.clone())
+}
+
+/// Every segment of a [`geo_core::package::Lines`] as instances for the line
+/// pipeline (coordinates relative to the package origin).
+pub fn line_instances(l: &geo_core::package::Lines) -> Vec<gpu::LineInstance> {
+    let mut out = Vec::with_capacity(l.x.len());
+    for k in 0..l.len() {
+        let (a, b) = (l.line_start[k] as usize, l.line_start[k + 1] as usize);
+        for v in a..b.saturating_sub(1) {
+            out.push(gpu::LineInstance {
+                a: [l.x[v], l.y[v]],
+                b: [l.x[v + 1], l.y[v + 1]],
+                class: u32::from(l.line_class[k]),
+                _pad: 0,
+            });
+        }
+    }
+    out
 }

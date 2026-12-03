@@ -34,6 +34,7 @@ pub enum Kind {
     Intervals = 3,
     Picks = 4,
     Geology = 5,
+    Lines = 6,
 }
 
 #[derive(Debug)]

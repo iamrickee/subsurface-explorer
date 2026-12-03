@@ -341,3 +341,64 @@ fn renders_on_opengl_like_webgl2() {
     );
     assert!(w > e + 20.0, "GL: west {w:.0} vs east {e:.0}");
 }
+
+/// Lines: a horizontal segment is drawn the requested width, in its class
+/// colour; nothing is drawn inside the exclusion box or for a hidden class.
+#[test]
+fn lines_have_width_colour_and_exclusion() {
+    use render::{LineInstance, LineUniform};
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut gpu = MapGpu::new(&device, wgpu::TextureFormat::Rgba8Unorm, 1, &[4]);
+    // Target covers ±128 m at 2 m per pixel; the line runs along y = 0.
+    let segs = [
+        LineInstance {
+            a: [-100.0, 0.0],
+            b: [100.0, 0.0],
+            class: 0,
+            _pad: 0,
+        },
+        LineInstance {
+            a: [-100.0, 60.0],
+            b: [100.0, 60.0],
+            class: 1,
+            _pad: 0,
+        },
+    ];
+    gpu.set_lines(&device, 0, &segs);
+    let mut colors = [[0.0f32; 4]; 8];
+    colors[0] = [1.0, 0.0, 0.0, 1.0];
+    colors[1] = [0.0, 0.0, 1.0, 1.0];
+    let mut widths = [[0.0f32; 4]; 2];
+    widths[0][0] = 6.0; // class 0: 6 px
+    widths[0][1] = 0.0; // class 1: hidden
+    let half = (f64::from(PX) / 2.0 * MPP) as f32;
+    let u = LineUniform {
+        offset: [0.0, 0.0],
+        half: [half, half],
+        params: [MPP as f32, 0.0, 0.0, 0.0],
+        exclude: [40.0, -20.0, 80.0, 20.0],
+        colors,
+        widths,
+    };
+    let frame = MapFrame {
+        lines: vec![(0, Arc::new(u))],
+        ..Default::default()
+    };
+    let px = draw(&device, &queue, &mut gpu, &frame);
+    let at = |x: f64, y: f64| {
+        let c = ((x + f64::from(half)) / MPP) as u32;
+        let r = ((f64::from(half) - y) / MPP) as u32;
+        px[(r * PX + c) as usize]
+    };
+    // On the line: red and opaque; 3 px (6 m) half-width.
+    assert_eq!(at(0.0, 0.0), [255, 0, 0, 255]);
+    assert_eq!(at(0.0, 4.0)[0], 255);
+    assert_eq!(at(0.0, 12.0)[3], 0, "line too wide");
+    // Inside the exclusion box: nothing.
+    assert_eq!(at(60.0, 0.0)[3], 0);
+    // Hidden class: nothing.
+    assert_eq!(at(0.0, 60.0)[3], 0);
+}
