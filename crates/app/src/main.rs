@@ -3,7 +3,7 @@
 //! Natively:
 //!
 //! ```text
-//! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--well ID] [--bench] [--fullscreen] [--screenshot FILE.png]
+//! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--well ID] [--3d] [--bench] [--fullscreen] [--screenshot FILE.png]
 //! ```
 //!
 //! `--data` is the processed-data directory (default `data/processed`, built
@@ -11,11 +11,12 @@
 //! runs a scripted pan/zoom tour with vsync off, prints frame-time statistics
 //! and exits. `--camera` starts centred on easting E, northing N (UTM 15N) at
 //! MPP metres per point. `--screenshot` saves the window once everything has
-//! loaded, then exits. `--well` opens the well inspector on that CWI well.
+//! loaded, then exits. `--well` opens the well inspector on that CWI well, and `--3d`
+//! shows the section in 3D.
 //!
 //! On the web (`trunk serve`), the data is fetched from `data/` next to the
 //! page (see `ingest publish`), and the query string restores a shared view
-//! (`?county=NAME&line=E,N;E,N&ve=&buf=&constrained=1&well=ID`).
+//! (`?county=NAME&line=E,N;E,N&ve=&buf=&constrained=1&well=ID&view=3d`).
 
 mod about;
 mod app;
@@ -24,6 +25,7 @@ mod data;
 mod inspector;
 mod png;
 mod section_ui;
+mod view3d;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -52,6 +54,7 @@ fn args() -> Result<Args, String> {
             buffer: None,
             constrained: false,
             well: None,
+            view3d: false,
         },
         fullscreen: false,
     };
@@ -62,6 +65,7 @@ fn args() -> Result<Args, String> {
             "--county" => a.opts.county = Some(it.next().ok_or("--county needs a name")?),
             "--bench" => a.opts.bench = true,
             "--fullscreen" => a.fullscreen = true,
+            "--3d" => a.opts.view3d = true,
             "--well" => {
                 a.opts.well = Some(
                     it.next()
@@ -107,7 +111,7 @@ fn args() -> Result<Args, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "usage: subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--well ID] [--bench] [--fullscreen] [--screenshot FILE.png]"
+                    "usage: subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--well ID] [--3d] [--bench] [--fullscreen] [--screenshot FILE.png]"
                 );
                 std::process::exit(0);
             }

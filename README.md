@@ -7,7 +7,7 @@ cut into them, and how confident the model is at each depth.
 
 ![Opening Dakota County in the browser, drawing a section and reading it](docs/demo.gif)
 
-> **Status: all seven milestones are done** for the two pilot counties. Done so far:
+> **Status: milestones M0–M8 are done** for the two pilot counties. Done so far:
 >
 > - **M0:** the data pipeline.
 > - **M1:** compact county packages.
@@ -28,6 +28,9 @@ cut into them, and how confident the model is at each depth.
 >   beside the model at that spot; shareable links that restore the whole view; a "Data and
 >   model" panel with every source, its terms and each model's held-out scores; and figures
 >   for the [validation report](docs/VALIDATION.md).
+> - **M8:** the 3D view. One click stands the section up in a block of terrain that you can
+>   turn and zoom; make the ground see-through to reveal the modelled bedrock surface,
+>   coloured by the formation it cuts and paler where the model is less sure.
 >
 > More counties are next. See the [roadmap](#roadmap).
 
@@ -124,6 +127,15 @@ Highlights of `render` and `app`:
   for the whole view (the finest whose cells are at least a pixel) and decodes tiles on
   background threads. Until a sharper tile arrives, its loaded parent is drawn in its place, so
   panning and zooming never show holes.
+- **Sections in 3D.** A **3D** toggle stands the section up as a curtain in a block of
+  lidar terrain, with the logged wells as columns at their true positions. Drag to turn it,
+  scroll to zoom. With the ground see-through or hidden, the modelled bedrock surface appears
+  underneath: coloured by the formation it cuts, and paler where its 95% band is wider than
+  the model's best, so buried valleys don't look like surveyed fact. It's drawn offscreen with
+  depth and 4× MSAA, then composited into the panel, so it runs the same on WebGPU and WebGL2.
+
+  ![A Dakota County section in 3D: formations under the glacial drift, with wells and the lidar terrain behind](docs/section3d.png)
+
 - **Well inspector.** Click a well on the map or in a section to see its log beside the
   modelled column at the same spot: the bedrock depth logged against the model's estimate and
   95% range, which formations agree, and the full interval table. It says plainly when the well
@@ -193,6 +205,7 @@ cargo run --release -p app -- --county Dakota      # open a county straight away
 cargo run --release -p app -- --county Dakota --section 480000,4966000,516000,4936000 --export section.svg
 cargo run --release -p app -- --bench --fullscreen # frame-time benchmark, then exit
 cargo run --release -p app -- --county Dakota --well 408180   # open the well inspector
+cargo run --release -p app -- --county Dakota --section 480000,4966000,516000,4936000 --3d   # the section in 3D
 ```
 
 In the browser (needs Trunk: `cargo install trunk`):
@@ -203,7 +216,7 @@ trunk serve                                 # http://127.0.0.1:8765 (or `trunk b
 ```
 
 Links carry the view: for example
-`?county=Dakota&line=480000,4966000;516000,4936000&ve=20&well=408180`. See
+`?county=Dakota&line=480000,4966000;516000,4936000&ve=20&well=408180&view=3d`. See
 [docs/WEB.md](docs/WEB.md#shareable-links).
 
 Drag to pan, scroll to zoom, double-click to zoom in, click a blue-outlined county to open it,
@@ -215,6 +228,8 @@ points and double-click to finish. Drag a vertex to move it (the section follows
 right-click a vertex to delete it. Hover over the section for depths, the bedrock estimate and
 its uncertainty, or over a well for its log. Click a well, on the map when zoomed in or in the section, to open
 the inspector. **Data and model** in the top bar lists every source and how well each model did.
+Switch the section to **3D** with the toggle in its toolbar: drag to turn, right-drag or
+Shift-drag to pan, scroll to zoom, and double-click to reset the view.
 
 Downloaded, intermediate and built data (`data/raw/`, `data/derived/`, `data/processed/`) is
 not committed; it's all reproducible from the manifest and the mapping files.
@@ -236,6 +251,8 @@ made about it.
 - [x] **M6: Web version.** WebAssembly build served from static hosting.
 - [x] **M7: Polish.** Well inspector, shareable views, rivers and roads on the base map, method
       and validation write-ups.
+- [x] **M8: 3D view.** The section as a curtain in a terrain block, with the bedrock surface
+      (shaded by its uncertainty) and the wells; orbit, pan and zoom.
 - [ ] **Next: more counties.** Each needs its log-code mapping reviewed; then public hosting,
       once MnGeo confirms the lidar terms.
 

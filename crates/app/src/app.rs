@@ -138,6 +138,8 @@ pub struct Options {
     pub constrained: bool,
     /// Open this well (CWI id) in the inspector once the county loads.
     pub well: Option<u32>,
+    /// Show the section in 3D.
+    pub view3d: bool,
 }
 
 impl Options {
@@ -153,6 +155,7 @@ impl Options {
             buffer: None,
             constrained: false,
             well: None,
+            view3d: false,
         }
     }
 }
@@ -194,6 +197,13 @@ impl App {
             gpu.set_overlay(&rs.device, STATE_WATER, &v, &i);
         }
         rs.renderer.write().callback_resources.insert(gpu);
+        rs.renderer
+            .write()
+            .callback_resources
+            .insert(render::scene3d::Scene3Gpu::new(
+                &rs.device,
+                rs.target_format,
+            ));
         let render_state = rs.clone();
 
         let mut minnesota = Bbox::empty();
@@ -271,7 +281,12 @@ impl App {
             }),
             map_size: [1.0, 1.0],
             ppp: 1.0,
-            section: SectionTool::with_settings(opts.ve, opts.buffer, opts.constrained),
+            section: SectionTool::with_settings(
+                opts.ve,
+                opts.buffer,
+                opts.constrained,
+                opts.view3d,
+            ),
             show_wells: true,
             show_water: true,
             show_roads: true,
@@ -490,9 +505,15 @@ impl eframe::App for App {
             && (self.section.has_line() || self.section.drawing)
         {
             let name = self.state.counties[o.idx].name.clone();
-            egui::Panel::bottom("section")
+            // 3D gets its own (taller) panel size.
+            let (id, h) = if self.section.mode3d {
+                ("section3d", 520.0)
+            } else {
+                ("section", 360.0)
+            };
+            egui::Panel::bottom(id)
                 .resizable(true)
-                .default_size(360.0)
+                .default_size(h)
                 .min_size(200.0)
                 .show(ui, |ui| self.section.panel(ui, &o.data, &name));
         }
@@ -1420,6 +1441,9 @@ impl App {
             if self.section.honour_constraints {
                 q.push("constrained=1".into());
             }
+            if self.section.mode3d {
+                q.push("view=3d".into());
+            }
         }
         if let (Some(r), Some(o)) = (self.inspect, &self.open) {
             q.push(format!("well={}", o.data.wells.id[r]));
@@ -1504,6 +1528,7 @@ pub fn parse_query(q: &str) -> Options {
             "buf" => o.buffer = v.parse().ok(),
             "constrained" => o.constrained = v == "1",
             "well" => o.well = v.parse().ok(),
+            "view" => o.view3d = v == "3d",
             _ => {}
         }
     }
@@ -1517,8 +1542,9 @@ mod query_tests {
     #[test]
     fn queries_parse_back() {
         let o = parse_query(
-            "?county=Otter_Tail&line=480000,4966000;516000,4936000&ve=25&buf=500&constrained=1&well=408180",
+            "?county=Otter_Tail&line=480000,4966000;516000,4936000&ve=25&buf=500&constrained=1&well=408180&view=3d",
         );
+        assert!(o.view3d);
         assert_eq!(o.county.as_deref(), Some("Otter_Tail"));
         assert_eq!(
             o.section,

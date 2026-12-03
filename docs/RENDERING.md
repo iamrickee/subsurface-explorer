@@ -1,4 +1,4 @@
-# Map rendering (M2, M7)
+# Map rendering (M2, M7, M8)
 
 How the `render` and `app` crates draw the terrain map, how its speed was measured, and what is
 still missing.
@@ -217,6 +217,42 @@ are drawn there instead.
 
 The GPU test `lines_have_width_colour_and_exclusion` renders lines offscreen and checks their
 pixel width, colour, a hidden class and the exclusion box.
+
+## The 3D section view (M8)
+
+The **3D** toggle on the section panel replaces the 2D figure with a perspective view of the
+section standing in a block of terrain (`render::scene3d`, `app/src/view3d.rs`).
+
+**What's in the scene.** Four meshes, rebuilt only when the section or a setting changes
+(13–19 ms for a 43 km Dakota section, in the browser too); turning the camera only redraws them.
+
+| Mesh | Built from |
+|---|---|
+| Curtain | One pair of vertices per station (ground and section bottom), textured with a 2D image of the section: sediment shading, formations, the bedrock surface and its 95% band, in the same colours as the 2D figure. |
+| Terrain | A ribbon on one side of the line, up to 8 km wide: the DEM sampled on a grid in (distance along, offset across), so its edge meets the curtain exactly. Normals mitre at bends. |
+| Bedrock surface | The same grid, at ground minus the baked bedrock depth. Coloured by the formation just below it, and mixed towards pale grey where the 95% half-width exceeds the county's best (its 5th percentile over the baked grid; ±20 m or so in Dakota, set by the variogram's nugget). |
+| Wells | A square column per logged well near the line, one box per log interval, at the well's true position. |
+
+The terrain can be solid, see-through (35% opacity, drawn last without writing depth) or hidden;
+the curtain is on the open side of the block, and a button puts the terrain on the other side.
+
+**Drawn offscreen, then composited.** egui's render pass has no depth buffer, so the scene is
+drawn into its own colour and depth targets (4× MSAA, `Depth24Plus`) during the paint callback's
+`prepare`, resolved, and copied into the panel by a full-screen triangle in `paint`. Nothing
+here needs compute or features WebGL2 lacks. One uniform slot per draw (256-byte dynamic
+offsets) carries the view-projection matrix, the light and the draw's opacity.
+
+**Camera.** An orbit camera around a target (yaw, pitch, distance) with a perspective projection
+whose near and far planes scale with the distance. The default view looks at the curtain from the
+open side, slightly from the left, and backs off until all the block's corners are in view.
+Vertical exaggeration is shared with the 2D section; with "Fit height" on, the depth range is
+shown at an eighth of the section's length.
+
+**Tests.** `scene3d_depth_texture_and_blit` draws overlapping quads offscreen and checks that depth
+(not draw order) decides what's in front, that the textured draw samples the texture, that a
+half-transparent draw blends 50/50, and that the blit fills the target. It runs on the default
+backend and on OpenGL (`scene3d_on_opengl`). Unit tests check the camera (the target projects to
+the centre; at yaw 0 the camera looks north with east to the right) and the ribbon normals at bends.
 
 ## Limits and next steps
 

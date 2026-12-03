@@ -6,10 +6,13 @@
 //!   cache, background tile decoding.
 //! - [`gpu`]: pipelines and the egui paint callback. Hillshade and contours
 //!   are computed per pixel in `terrain.wgsl`; filled polygon overlays
-//!   (counties, geology) in `overlay.wgsl`.
+//!   (counties, geology) in `overlay.wgsl`, rivers and roads in `lines.wgsl`.
+//! - [`scene3d`]: the 3D section view (offscreen with depth and MSAA, then
+//!   copied into the panel).
 
 pub mod camera;
 pub mod gpu;
+pub mod scene3d;
 pub mod terrain;
 
 pub use camera::Camera;

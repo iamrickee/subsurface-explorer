@@ -402,3 +402,201 @@ fn lines_have_width_colour_and_exclusion() {
     // Hidden class: nothing.
     assert_eq!(at(0.0, 60.0)[3], 0);
 }
+
+/// The 3D view: depth decides what's in front (not draw order), textured
+/// draws take their colour from the texture, transparent draws blend, and the
+/// offscreen image is copied into the target.
+#[test]
+fn scene3d_depth_texture_and_blit() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    scene3d_checks(&device, &queue);
+}
+
+/// The same on OpenGL (the WebGL2 fallback's rules).
+#[test]
+fn scene3d_on_opengl() {
+    let Some((device, queue)) = device_on(wgpu::Backends::GL) else {
+        eprintln!("no OpenGL adapter; skipping");
+        return;
+    };
+    scene3d_checks(&device, &queue);
+}
+
+fn scene3d_checks(device: &wgpu::Device, queue: &wgpu::Queue) {
+    use render::scene3d::{Draw3, Frame3, Image3, Mesh3, OrbitCamera, Scene3, Scene3Gpu, Vertex3};
+    // A vertical square in the x–z plane at depth y, facing the camera
+    // (which sits south, looking north).
+    let quad = |y: f32, half: f32, c: [f32; 4], lit: bool| {
+        let n = if lit { [0.0, -1.0, 0.0] } else { [0.0; 3] };
+        let v = |x: f32, z: f32, u: f32, w: f32| Vertex3 {
+            p: [x, y, z],
+            n,
+            c,
+            uv: [u, w],
+        };
+        Mesh3 {
+            vertices: vec![
+                v(-half, -half, 0.0, 1.0),
+                v(half, -half, 1.0, 1.0),
+                v(half, half, 1.0, 0.0),
+                v(-half, half, 0.0, 0.0),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        }
+    };
+    let scene = Scene3 {
+        meshes: vec![
+            quad(0.0, 40.0, [1.0, 0.0, 0.0, 1.0], true), // 0: red, near
+            quad(30.0, 80.0, [0.0, 0.0, 1.0, 1.0], false), // 1: blue, far, bigger
+            quad(-10.0, 15.0, [1.0, 1.0, 1.0, 1.0], false), // 2: textured, nearest
+            quad(-20.0, 80.0, [1.0, 1.0, 1.0, 1.0], false), // 3: white veil
+        ],
+        // Left half green, right half yellow.
+        texture: Some(Image3 {
+            width: 2,
+            height: 1,
+            rgba: vec![0, 255, 0, 255, 255, 255, 0, 255],
+        }),
+    };
+    let cam = OrbitCamera {
+        target: [0.0; 3],
+        yaw: 0.0,
+        pitch: 0.0,
+        dist: 200.0,
+        fov_y: 0.9,
+    };
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut gpu = Scene3Gpu::new(device, format);
+    let render = |draws: Vec<Draw3>, gpu: &mut Scene3Gpu| {
+        let frame = Frame3 {
+            generation: 1,
+            scene: std::sync::Arc::new(scene.clone()),
+            view_proj: cam.view_proj(1.0),
+            light: [0.0, -1.0, 0.0, 0.3],
+            size: [PX, PX],
+            clear: [0.0, 0.0, 0.0, 1.0],
+            draws,
+        };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: PX,
+                height: PX,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(PX * PX * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        gpu.prepare(device, queue, &mut enc, &frame);
+        {
+            let mut pass = enc
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                })
+                .forget_lifetime();
+            gpu.paint(&mut pass);
+        }
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(PX * 4),
+                    rows_per_image: Some(PX),
+                },
+            },
+            wgpu::Extent3d {
+                width: PX,
+                height: PX,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([enc.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let px: Vec<[u8; 4]> = slice
+            .get_mapped_range()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .to_vec();
+        px
+    };
+    let opaque = |mesh, textured| Draw3 {
+        mesh,
+        alpha: 1.0,
+        textured,
+        transparent: false,
+    };
+    // Far quad drawn last: the near red one must still win in the middle.
+    let px = render(vec![opaque(0, false), opaque(1, false)], &mut gpu);
+    let at = |px: &[[u8; 4]], x: u32, y: u32| px[(y * PX + x) as usize];
+    let mid = at(&px, PX / 2, PX / 2);
+    assert!(
+        mid[0] > 240 && mid[2] < 10,
+        "centre should be red (lit head-on): {mid:?}"
+    );
+    // Outside the red quad, the bigger blue one shows; outside both, the clear colour.
+    let side = at(&px, PX / 2 + 30, PX / 2);
+    assert!(side[2] > 240 && side[0] < 10, "blue expected: {side:?}");
+    assert_eq!(at(&px, 2, 2), [0, 0, 0, 255]);
+
+    // Textured quad in front: green on its left, yellow on its right.
+    let px = render(vec![opaque(1, false), opaque(2, true)], &mut gpu);
+    let l = at(&px, PX / 2 - 5, PX / 2);
+    let r = at(&px, PX / 2 + 5, PX / 2);
+    assert!(l[1] > 200 && l[0] < 80, "left should be green: {l:?}");
+    assert!(
+        r[0] > 200 && r[1] > 200 && r[2] < 60,
+        "right should be yellow: {r:?}"
+    );
+
+    // A half-transparent white veil over the blue: a 50/50 mix.
+    let veil = Draw3 {
+        mesh: 3,
+        alpha: 0.5,
+        textured: false,
+        transparent: true,
+    };
+    let px = render(vec![opaque(1, false), veil], &mut gpu);
+    let m = at(&px, PX / 2, PX / 2);
+    assert!(
+        (120..=136).contains(&m[0]) && m[2] > 250,
+        "veiled blue: {m:?}"
+    );
+}
