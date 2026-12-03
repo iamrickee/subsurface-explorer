@@ -194,6 +194,20 @@ The well was one of those the grids were fitted to, so this is a consistency che
 inspector says so. The independent test is the blocked cross-validation in VALIDATION.md, where
 each well is scored by a model that never saw its block.
 
+## The model in 3D
+
+The 3D view (M8) shows the same baked grids as the sections, so it adds no modelling of its
+own. Two choices in it are about honesty:
+- **The bedrock surface is coloured by the formation just below it**, from the same layer cake
+  the section uses. That's a subcrop map, at the model's resolution.
+- **It is paler where the model is less sure.** It fades towards grey as the 95% half-width
+  grows beyond the county's best (its 5th percentile, about ±20 m in Dakota, set by the
+  nugget). So well-drilled ground stays saturated, and buried valleys between wells, which no
+  well has seen, look tentative rather than surveyed.
+
+The caveat in the next section shows clearly in 3D: with strong vertical exaggeration, the
+bedrock surface echoes the hills of glacial drift above it where wells are sparse.
+
 ## What the model doesn't do yet
 
 - **The bedrock copies surface relief where wells are sparse.** Because bedrock is modelled

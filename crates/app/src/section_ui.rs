@@ -53,6 +53,9 @@ pub struct SectionTool {
     /// (section generation, result) of a texture computation in flight.
     tex_job: Option<(u64, std::sync::mpsc::Receiver<TexGrid>)>,
     frames_unchanged: u32,
+    /// Show the section in 3D instead of the 2D figure.
+    pub mode3d: bool,
+    pub view3d: crate::view3d::View3d,
 }
 
 impl Default for SectionTool {
@@ -80,6 +83,8 @@ impl Default for SectionTool {
             texture: None,
             tex_job: None,
             frames_unchanged: 0,
+            mode3d: false,
+            view3d: Default::default(),
         }
     }
 }
@@ -96,15 +101,23 @@ pub(crate) fn material_colour(m: Option<Material>) -> Color32 {
     }
 }
 
-const SEDIMENT: Color32 = Color32::from_rgb(236, 224, 196);
-const BEDROCK: Color32 = Color32::from_rgb(214, 178, 166);
-const GROUND: Color32 = Color32::from_rgb(70, 52, 34);
-const BEDROCK_LINE: Color32 = Color32::from_rgb(130, 50, 42);
+pub(crate) const SEDIMENT: Color32 = Color32::from_rgb(236, 224, 196);
+pub(crate) const BEDROCK: Color32 = Color32::from_rgb(214, 178, 166);
+pub(crate) const GROUND: Color32 = Color32::from_rgb(70, 52, 34);
+pub(crate) const BEDROCK_LINE: Color32 = Color32::from_rgb(130, 50, 42);
 
 impl SectionTool {
     /// A tool with start-up settings (from a shared link).
-    pub fn with_settings(ve: Option<f32>, buffer: Option<f64>, constrained: bool) -> Self {
-        let mut s = Self::default();
+    pub fn with_settings(
+        ve: Option<f32>,
+        buffer: Option<f64>,
+        constrained: bool,
+        view3d: bool,
+    ) -> Self {
+        let mut s = Self {
+            mode3d: view3d,
+            ..Self::default()
+        };
         if let Some(v) = ve {
             s.ve_auto = false;
             s.ve = v.clamp(1.0, 200.0);
@@ -445,9 +458,13 @@ impl SectionTool {
                     .text("× vertical"),
             );
             ui.separator();
+            ui.selectable_value(&mut self.mode3d, false, "2D");
+            ui.selectable_value(&mut self.mode3d, true, "3D")
+                .on_hover_text("The section standing in a block of terrain, with the bedrock surface and the wells. Drag to turn it.");
+            ui.separator();
             let can_export = self.section.is_some();
             if ui
-                .add_enabled(can_export, egui::Button::new("Export SVG"))
+                .add_enabled(can_export && !self.mode3d, egui::Button::new("Export SVG"))
                 .clicked()
             {
                 self.message = Some(self.export_svg(c, county));
@@ -466,6 +483,28 @@ impl SectionTool {
                 ui.small(m);
             }
         });
+        if self.mode3d && self.section.is_some() {
+            use crate::view3d::Ground;
+            let v = &mut self.view3d;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Ground");
+                ui.selectable_value(&mut v.ground, Ground::Solid, "Solid");
+                ui.selectable_value(&mut v.ground, Ground::SeeThrough, "See-through");
+                ui.selectable_value(&mut v.ground, Ground::Hidden, "Hidden");
+                ui.separator();
+                ui.checkbox(&mut v.show_bedrock, "Bedrock surface")
+                    .on_hover_text("The modelled bedrock surface beside the section, coloured by the formation it cuts and paler where the model is less sure. Make the ground see-through or hide it to see it.");
+                ui.checkbox(&mut v.show_wells, "Wells");
+                ui.separator();
+                if ui.button("Terrain to the other side").clicked() {
+                    v.flip = !v.flip;
+                }
+                if ui.button("Reset view").clicked() {
+                    v.reset_camera();
+                }
+                ui.small(format!("scene built in {:.0} ms", v.build_ms));
+            });
+        }
         let Some(sec) = self.section.clone() else {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
@@ -488,8 +527,46 @@ impl SectionTool {
                 .min(ui.available_height())
                 .max(10.0),
         );
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(
+            size,
+            if self.mode3d {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
         self.plot_rect = Some(rect);
+        if self.mode3d {
+            self.hover_s = None;
+            let ve = if self.ve_auto {
+                crate::view3d::auto_ve(&sec, c)
+            } else {
+                self.ve
+            };
+            self.ve_used = ve;
+            let o = c.meta.origin;
+            let line: Vec<[f64; 2]> = self
+                .line
+                .iter()
+                .map(|p| [p[0] - o[0], p[1] - o[1]])
+                .collect();
+            let sampler = self
+                .sampler
+                .get_or_insert_with(|| DemSampler::new(c.dem.clone()));
+            self.view3d.show(
+                ui,
+                rect,
+                &sec,
+                &line,
+                self.computes,
+                c,
+                sampler,
+                self.texture.as_ref(),
+                ve,
+                self.honour_constraints,
+            );
+            return;
+        }
         let layout = Layout::new(
             &sec,
             c,
@@ -1675,22 +1752,27 @@ pub struct TexGrid {
 }
 
 impl TexGrid {
-    fn at(&self, s: f64, z: f64) -> Option<f32> {
-        if self.cols.is_empty() {
-            return None;
-        }
-        let c = self
-            .cols
+    /// The column nearest distance `s` along the line.
+    pub(crate) fn col_of(&self, s: f64) -> Option<usize> {
+        self.cols
             .iter()
             .enumerate()
-            .min_by(|a, b| (a.1 - s).abs().total_cmp(&(b.1 - s).abs()))?
-            .0;
+            .min_by(|a, b| (a.1 - s).abs().total_cmp(&(b.1 - s).abs()))
+            .map(|c| c.0)
+    }
+
+    /// P(sand and gravel) in column `c` at elevation `z` (None outside the sediment).
+    pub(crate) fn value(&self, c: usize, z: f64) -> Option<f32> {
         let r = ((z - self.z0) / self.dz).floor();
         if r < 0.0 || r as usize >= self.rows {
             return None;
         }
         let v = self.p[c * self.rows + r as usize];
         (!v.is_nan()).then_some(v)
+    }
+
+    fn at(&self, s: f64, z: f64) -> Option<f32> {
+        self.value(self.col_of(s)?, z)
     }
 }
 
@@ -1758,7 +1840,7 @@ fn texture_grid(sec: &Section, m: &engine::texture::TextureModel) -> TexGrid {
 }
 
 /// Clay-and-till green-grey to sand-and-gravel yellow.
-fn texture_colour(p: f32) -> Color32 {
+pub(crate) fn texture_colour(p: f32) -> Color32 {
     let t = p.clamp(0.0, 1.0);
     let (a, b) = ([150.0, 166.0, 140.0], [240.0, 206.0, 104.0]);
     Color32::from_rgb(

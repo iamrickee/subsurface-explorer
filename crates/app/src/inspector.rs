@@ -29,7 +29,9 @@ fn sample(g: &(Grid, Grid), p: [f64; 2]) -> Pred {
     }
 }
 
-pub fn model_at(c: &CountyData, p: [f64; 2], ground: f64, constrained: bool) -> ModelColumn {
+/// The bedrock depth (clamped at 0) and the layer-cake tops at `p` (package
+/// coordinates), from the baked grids.
+pub fn column_at(c: &CountyData, p: [f64; 2], constrained: bool) -> (Option<Pred>, Vec<Pred>) {
     let grids = if constrained {
         c.bedrock_constrained.as_ref().or(c.bedrock.as_ref())
     } else {
@@ -66,6 +68,11 @@ pub fn model_at(c: &CountyData, p: [f64; 2], ground: f64, constrained: bool) -> 
         }
         None => Vec::new(),
     };
+    (bedrock_depth, tops)
+}
+
+pub fn model_at(c: &CountyData, p: [f64; 2], ground: f64, constrained: bool) -> ModelColumn {
+    let (bedrock_depth, tops) = column_at(c, p, constrained);
     let mut texture = Vec::new();
     if let (Some(m), Some(b)) = (&c.texture, bedrock_depth) {
         let mut d = 1.0;

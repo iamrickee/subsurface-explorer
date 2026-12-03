@@ -47,6 +47,7 @@ the top bar copies it.
 | `buf` | Wells within this many metres of the line | `buf=500` |
 | `constrained` | `1`: the bedrock surface that honours wells ending in sediment | `constrained=1` |
 | `well` | The CWI well open in the inspector | `well=408180` |
+| `view` | `3d`: the section in 3D | `view=3d` |
 | `renderer` | `webgl` forces the WebGL2 fallback | `renderer=webgl` |
 
 Unknown or malformed parameters are ignored, so an old link still opens the state map. The map
@@ -83,6 +84,8 @@ render crate's GPU tests now also run on wgpu's native OpenGL backend.
 | Shared link `?county=Dakota&line=…&well=408180` | Dakota opens with the section drawn and the inspector on that well. |
 | URL follows the view | After drawing a line, the address bar reads `?county=Dakota&line=479761,4959004;513369,4932117`. |
 | Data and model panel | Opens over the map, with sources, licences and held-out scores. |
+| 3D view, WebGPU (`view=3d`) | The section opens in 3D; dragging turns it; see-through ground shows the bedrock surface; the link keeps `view=3d`. |
+| 3D view, WebGL2 (`view=3d&renderer=webgl`) | The same, with hidden ground; no WebGL errors. |
 | No WebGPU and no WebGL | The page explains that the browser needs WebGPU or WebGL2, instead of staying blank. |
 
 **Not tested:** Firefox and Safari (not installed here); real mobile devices; a deployed host.
