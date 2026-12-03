@@ -980,6 +980,32 @@ impl Meta {
     }
 }
 
+// ---------------------------------------------------------------- state package
+
+/// `processed/state/meta.json`: the statewide base map the state view draws
+/// before any county is loaded. `dem.bin` is a coarse terrain pyramid;
+/// `counties.bin` is a [`Geology`] whose units are the 87 counties
+/// (`unit_code` = slug, `unit_desc` = name).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StateMeta {
+    pub format: u32,
+    pub crs: u32,
+    pub vertical: String,
+    /// Easting, northing and elevation subtracted from coordinates.
+    pub origin: [f64; 3],
+    pub extent: Bbox,
+    pub built: String,
+    pub builder: String,
+    pub dem: DemInfo,
+    /// Lowest and highest ground elevation in the state DEM, metres (absolute),
+    /// so every view can share one colour ramp.
+    pub elevation_range: [f32; 2],
+    pub files: Vec<FileInfo>,
+    pub sources: Vec<SourceRef>,
+    pub attribution: Vec<String>,
+    pub notes: Vec<String>,
+}
+
 // ---------------------------------------------------------------- manifest.json
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

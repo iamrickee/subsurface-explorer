@@ -172,6 +172,11 @@ pub fn statewide(ctx: &mut Ctx, which: Statewide) -> Result<()> {
                     "statewide lidar DEM, 250 m nearest-neighbour",
                 ),
                 (
+                    DEM1_SVC,
+                    "dem/state/dem1_250m",
+                    "1st-generation lidar DEM (2008-2012), 250 m nearest-neighbour; fills 2nd-generation gaps in the state base map",
+                ),
+                (
                     D04_SVC,
                     "mgs_statewide/state/d04_bedrock_topo_250m",
                     "bedrock topography, values in FEET",
@@ -182,7 +187,11 @@ pub fn statewide(ctx: &mut Ctx, which: Statewide) -> Result<()> {
                     "depth to bedrock, values in FEET",
                 ),
             ] {
-                let license = if svc == DEM_SVC { DEM_LIC } else { MGS_LIC };
+                let license = if svc == DEM_SVC || svc == DEM1_SVC {
+                    DEM_LIC
+                } else {
+                    MGS_LIC
+                };
                 let clip = arcgis::Clip {
                     service: svc,
                     prefix: ctx.raw.join(prefix),

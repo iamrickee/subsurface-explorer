@@ -5,9 +5,10 @@ The app builds a geologic cross-section on the fly from tens of thousands of wat
 drilling logs. It shows the glacial sediments, the bedrock formations and the buried valleys
 cut into them, and how confident the model is at each depth.
 
-> **Status: early development.** The data pipeline is done (M0), and the two pilot counties are
-> built into compact packages the app will load (M1 complete for the two pilot counties).
-> The app itself is not built yet. See the [roadmap](#roadmap).
+> **Status: early development.** The data pipeline (M0), the compact county packages (M1) and
+> the desktop terrain map (M2) are done: a shaded-relief map of the state with a county picker,
+> and 10 m lidar terrain with contours for the two pilot counties. Interpolation and
+> cross-sections come next. See the [roadmap](#roadmap).
 
 ## What it will do
 
@@ -28,16 +29,18 @@ it the hard test).
 
 ## How it's built
 
-An all-Rust Cargo workspace. The app will use egui with hand-written wgpu rendering, and Trunk
-for the web build.
+An all-Rust Cargo workspace: egui for the interface, hand-written wgpu for the map, and (from
+M6) Trunk for the web build.
 
 ```
 crates/
 ├── geo-core/   Shared types and the county package format (also compiles for the browser).
-└── ingest/     Downloads source data with provenance and builds the county packages.
+├── ingest/     Downloads source data with provenance and builds the packages.
+├── render/     wgpu map renderer: streamed terrain tiles, in-shader hillshade and contours.
+└── app/        The egui desktop app: state view, county view.
 ```
 
-Planned: `engine` (interpolation and validation), `render` (wgpu), `app` (egui frontend).
+Planned: `engine` (interpolation and validation, M3).
 
 Highlights of `ingest` so far:
 
@@ -60,6 +63,21 @@ Highlights of `ingest` so far:
 - **Checked end to end.** Dakota's well picks match the Geological Survey's published bedrock
   surfaces to a median of about 0.4 m, which confirms coordinates, elevations and unit
   conversions all line up.
+
+Highlights of `render` and `app`:
+
+- **Terrain streamed from the package pyramid.** The map draws one level of the DEM pyramid
+  for the whole view (the finest whose cells are at least a pixel) and decodes tiles on
+  background threads. Until a sharper tile arrives, its loaded parent is drawn in its place, so
+  panning and zooming never show holes.
+- **Hillshade and contours computed per pixel** in a WGSL shader from the raw heights, so they
+  stay sharp at any zoom. Tiles carry a one-cell border from their neighbours, so shading is
+  seamless across tile edges. An offscreen GPU test renders a synthetic ridge and checks the
+  pixels: contours fall on the right heights, slopes facing the sun are lit, NoData stays empty.
+- **Fast on weak hardware.** On a desktop CPU's small integrated GPU (AMD Radeon, 2 compute
+  units) at 1080p, a scripted pan-and-zoom tour that streams Dakota's 10 m tiles runs at a
+  99th-percentile frame time of 4.6 ms, with no frame over 16.7 ms. Details are in
+  [docs/RENDERING.md](docs/RENDERING.md).
 
 ## Running it
 
@@ -84,9 +102,24 @@ cargo run --release -p ingest -- convert Dakota "Otter Tail"
 # Build the county packages into data/processed (uses data/mappings/<County>.toml)
 cargo run --release -p ingest -- build
 
+# Only the statewide base map the app's state view draws (data/processed/state)
+cargo run --release -p ingest -- build --state
+
 # Once a package is built from a reviewed mapping, delete the raw data behind it
 cargo run --release -p ingest -- prune Dakota --dry-run
 ```
+
+Then run the app (it reads `data/processed`):
+
+```sh
+cargo run --release -p app
+cargo run --release -p app -- --county Dakota      # open a county straight away
+cargo run --release -p app -- --bench --fullscreen # frame-time benchmark, then exit
+```
+
+Drag to pan, scroll to zoom, double-click to zoom in, click a blue-outlined county to open it,
+and press Escape to go back to the state. The Display menu has the hillshade and contour
+settings.
 
 Downloaded, intermediate and built data (`data/raw/`, `data/derived/`, `data/processed/`) is
 not committed; it's all reproducible from the manifest and the mapping files.
@@ -98,14 +131,15 @@ made about it.
 - [x] **M0: Data in hand.** Reproducible downloads, provenance manifest, atlas conversion.
 - [x] **M1: County packages.** Compact per-county data the app loads; well-log codes mapped
       to model units.
-- [ ] **M2: Terrain map.** Desktop app with shaded relief, pan and zoom, county picker.
+- [x] **M2: Terrain map.** Desktop app with shaded relief, pan and zoom, county picker.
 - [ ] **M3: Model baseline.** Bedrock-top surface and sand/gravel probability, with
       cross-validation.
 - [ ] **M4: Cross-sections.** Draw a line, get a section with uncertainty and nearby wells.
 - [ ] **M5: Full column.** All bedrock formations and buried valleys, validated against MGS
       atlas surfaces.
 - [ ] **M6: Web version.** WebAssembly build served from static hosting.
-- [ ] **M7: Polish.** Well inspector, shareable views, method and validation write-ups.
+- [ ] **M7: Polish.** Well inspector, shareable views, rivers and roads on the base map, method
+      and validation write-ups.
 
 ## Data sources
 
@@ -118,7 +152,8 @@ This project uses public data and is not affiliated with or endorsed by any of t
   Conservancy.
 - **Statewide bedrock and surficial geology** (D-01, D-03, D-04, D-05), Minnesota Geological
   Survey.
-- **Statewide Seamless Lidar DEM**, Minnesota IT Services / MnGeo.
+- **Statewide Seamless Lidar DEM** (2nd generation) and the **1st-generation lidar DEM**,
+  Minnesota IT Services / MnGeo.
 - **County boundaries**, Minnesota Geospatial Commons.
 
 The data keeps its original terms; the licence below covers only the code. Details are in

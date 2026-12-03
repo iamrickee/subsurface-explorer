@@ -1,0 +1,21 @@
+[package]
+name = "app"
+description = "Minnesota Subsurface Explorer: the eframe/egui map application"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "subsurface-explorer"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.37.0"
+egui = "0.37.0"
+geo-core = { path = "../geo-core" }
+render = { path = "../render" }
+png = "0.18.1"
+serde = "1.0.229"
+serde_json = "1.0.154"

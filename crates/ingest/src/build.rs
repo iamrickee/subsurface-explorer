@@ -66,7 +66,7 @@ struct CountyShape {
     extent: Bbox,
 }
 
-fn prop_str(p: &serde_json::Map<String, serde_json::Value>, k: &str) -> String {
+pub(crate) fn prop_str(p: &serde_json::Map<String, serde_json::Value>, k: &str) -> String {
     match p.get(k) {
         Some(serde_json::Value::String(s)) => s.trim().to_string(),
         Some(serde_json::Value::Number(n)) => n.to_string(),
@@ -75,7 +75,7 @@ fn prop_str(p: &serde_json::Map<String, serde_json::Value>, k: &str) -> String {
 }
 
 /// Even-odd point-in-polygon test against one ring.
-fn in_ring(r: &[[f64; 2]], x: f64, y: f64) -> bool {
+pub(crate) fn in_ring(r: &[[f64; 2]], x: f64, y: f64) -> bool {
     let mut inside = false;
     let n = r.len();
     for i in 0..n {
@@ -99,7 +99,7 @@ fn ring_area(r: &[[f64; 2]]) -> f64 {
 /// County polygons from the atlas status layer (EPSG:26915), with their attributes.
 type StatusRows = Vec<(serde_json::Map<String, serde_json::Value>, Polygon)>;
 
-fn status_rows(raw: &Path) -> Result<StatusRows> {
+pub(crate) fn status_rows(raw: &Path) -> Result<StatusRows> {
     geom::read_polygons(&raw.join("atlas/cga_status.geojson"))
         .context("run `ingest fetch statewide --only atlas-status`")
 }
@@ -132,7 +132,12 @@ fn county_shape(rows: &StatusRows, c: County) -> Result<CountyShape> {
 
 /// Mosaic a fetched tile set into one south-up grid in package coordinates.
 /// Values pass through `f` (e.g. feet to metres); NoData becomes NaN.
-fn mosaic(dir: &Path, ts: &TileSet, origin: [f64; 2], f: impl Fn(f32) -> f32) -> Result<Grid> {
+pub(crate) fn mosaic(
+    dir: &Path,
+    ts: &TileSet,
+    origin: [f64; 2],
+    f: impl Fn(f32) -> f32,
+) -> Result<Grid> {
     let cell = ts.cell;
     let nx = (ts.bbox.width() / cell).round() as usize;
     let ny = (ts.bbox.height() / cell).round() as usize;
@@ -179,7 +184,7 @@ fn mosaic(dir: &Path, ts: &TileSet, origin: [f64; 2], f: impl Fn(f32) -> f32) ->
     Ok(g)
 }
 
-fn load_tileset(dir: &Path, prefix: &str) -> Result<TileSet> {
+pub(crate) fn load_tileset(dir: &Path, prefix: &str) -> Result<TileSet> {
     let p = dir.join(format!("{prefix}.tiles.json"));
     serde_json::from_slice(
         &fs::read(&p)
@@ -668,7 +673,7 @@ pub fn draft_mapping(data: &Path, c: County, force: bool) -> Result<()> {
 
 // ---------------------------------------------------------------- build
 
-fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<FileInfo> {
+pub(crate) fn write_file(dir: &Path, name: &str, bytes: &[u8]) -> Result<FileInfo> {
     let path = dir.join(name);
     util::write_atomic(&path, bytes)?;
     Ok(FileInfo {
