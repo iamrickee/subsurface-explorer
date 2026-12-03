@@ -85,7 +85,7 @@ Not downloaded yet (on purpose):
   | Pipestone | T | 373 | −0.02 | 0.41 | −1.49 / 1.57 | 1.6% |
 
   No systematic datum offset is visible. Topo-map elevations carry the expected ±5 ft scatter. "Surveyed" has a surprisingly heavy tail, possibly measured at the casing top rather than the ground.
-  - **399 Dakota wells fell on NoData DEM cells.** The ImageServer output has NoData patches along the east (Mississippi River) side. Check this against the COG before trusting the image service for coverage.
+  - **399 Dakota wells fell on NoData DEM cells.** Resolved: the 2nd-generation lidar doesn't cover south-east Dakota yet, and the 1st-generation DEM now fills it (§4). No in-county well needs the CWI elevation any more.
 
 **Depths.** `c5st.depth_top` and `depth_bot` are **feet below land surface**. `c5ix.depth2bdrk` is feet. Everything gets converted to metres and elevations at ingest.
 
@@ -177,6 +177,10 @@ The layer has 92 rows for 87 counties. Hennepin, Olmsted, Washington, and Winona
   - **Bilinear resampling smears the source NoData (~3.4e38) into neighbouring cells,** so always request `interpolation=RSP_NearestNeighbor`.
   - Output TIFFs are **sparse-tiled**: all-NoData 128×128 tiles have byte count 0. The Rust `tiff` crate (0.9) doesn't handle that and reads those tiles from file offset 0, giving garbage. GDAL handles it. Any reader we write must treat zero-length tiles as NoData.
 - 1 m and 2 m seamless products are also listed on the Commons (STAC: `https://stacbrowser.gis.data.mn.gov/collections/minnesota-virtual-raster-tile/`).
+- **The 2nd-generation DEM has real gaps (found 2026-12-02).** South-east Dakota County (about 16% of the package extent, stepped rectangular blocks) is NoData in the ImageServer, and `gdallocationinfo` on the seamless COG VRT returns −999999 there too. The gen-2 collection hasn't covered it yet; this is not an ImageServer artifact. These were the "399 Dakota wells on NoData" in §2.
+  - **Fix:** `fetch county` also clips the **1st-generation** lidar DEM (`MnTopo/1st_Generation_DEM_Data/ImageServer`, 2008–2012, statewide, F32 metres, EPSG:26915) as `dem1_10m`, and `build` fills gen-2 NoData cells from it.
+  - Where both exist, gen-2 − gen-1 has median |d| 0.21 m and p95 1.84 m in Dakota, and 0.20 m and 1.00 m in Otter Tail. That's real terrain change between collections plus collection differences; it's acceptable for filling, and `meta.json` records it.
+  - After filling, both pilot counties have 100% DEM coverage. The only remaining NoData is the part of Dakota's buffer that lies in Wisconsin.
 - Sanity checks: Dakota 10 m is 183–375 m (Mississippi/Minnesota River valleys to uplands). Pipestone is 461–608 m.
 
 ---
@@ -240,5 +244,105 @@ Bedrock formation coding in the two downloaded pilots (count of coded intervals)
 
 1. **Decided 2026-12-02:** the owner approved GDAL for one-time extraction only, run through Docker (the official `ghcr.io/osgeo/gdal` image with `gdal_translate`). It converts the atlas FGDB and ArcInfo grids to GeoTIFF, which `ingest` then reads in pure Rust. No crate links GDAL, and there is no local install. The owner considered and dropped a pure-Rust FGDB raster reader: demand is low and GDAL covers the need. Revisit only if the web build needs to read `.gdb` files in the browser. As of 2026-12-02, `geonative-filegdb` 0.4.0 reads vectors only, and no ArcInfo binary-grid crate exists.
 2. ~~Confirm the Quaternary modelling change in §2.~~ **Decided 2026-12-02:** the owner accepted the texture/probability model. Dakota is confirmed as pilot 1, and Otter Tail as pilot 2 (atlas C-55, FGDB only, 1.8 GB zip; 14,393 wells, 5,312 reaching bedrock).
-4. ~~Turn the probe scripts into `ingest fetch`.~~ Done 2026-12-02 (§1a).
-5. Base map: NHD-MN and TIGER/Line proposed (§1). Fetch at M2.
+3. ~~Turn the probe scripts into `ingest fetch`.~~ Done 2026-12-02 (§1a).
+4. Base map: NHD-MN and TIGER/Line proposed (§1). Fetch at M2.
+5. ~~M1 mapping review.~~ **Done 2026-12-03:** the owner reviewed both mappings; packages rebuilt and both pilots pruned (3.76 GB freed).
+6. For M5: the atlas Cambrian tops below the Jordan (Tunnel City, Wonewoc, Eau Claire, Mt. Simon) sit 2–5 m *below* our CWI picks, compared with about 0.4 m for the units above (§10). Find out why (different contact definitions? geophysical picks?) before scoring against them.
+
+---
+
+## 10. County packages (M1, 2026-12-02)
+
+```text
+cargo run --release -p ingest -- mapping Dakota       # draft data/mappings/Dakota.toml (review it)
+cargo run --release -p ingest -- build                # pilots -> data/processed/<County>/ + manifest.json
+cargo run --release -p ingest -- prune Dakota --dry-run
+```
+
+**Layout and format.** The layout is in `crates/geo-core/src/package.rs`, which both `ingest` and the app use.
+- Binaries share a 16-byte header (magic, kind, format version, body length) and a pure-Rust zstd body (`ruzstd`, so the browser can decode it). Columns are length-prefixed little-endian arrays, struct-of-arrays as spec §6 asks.
+- Horizontal coordinates are `f32` metres relative to `meta.origin`. Elevations are absolute NAVD88 metres, and depths are metres below the collar.
+- Every decoder checks column lengths, dictionary indices and ranges, and rejects trailing bytes. Round-trip tests cover each kind.
+
+**DEM (`dem.bin`).**
+- A 10 m pyramid that halves until the grid fits in 512 cells, in 256² tiles compressed individually so the app can decode only the tiles it shows.
+- Heights are quantized per tile (min plus step).
+- Prediction uses JPEG-LS's median edge detector; residuals are zigzag-coded and byte-planed, then zstd-compressed.
+- **Quantum 5 cm** (max error 2.5 cm). Measured on Otter Tail level 0:
+
+  | step | size | bits per cell |
+  |---|---|---|
+  | 1 cm | 83.8 MB | 9.3 |
+  | 2 cm | 76.2 MB | 8.5 |
+  | 5 cm | 65.0 MB | 7.2 |
+  | 10 cm | 58.8 MB | 6.6 |
+
+- The bits are real information, not a weak coder: ruzstd entropy-codes a 4-bit source at 4.13 bits (DEFLATE: 4.57). Nearest-neighbour 10 m samples of 2 m lidar keep ±0.3–0.5 m of micro-relief, so steps finer than lidar's own ~5–10 cm accuracy just encode noise.
+- Web size budgets are M6's job. Lazy per-tile loading matters more there than the step size.
+
+**Wells, intervals, picks.**
+- Wells are those inside the package extent (county + 3 km) from any county, flagged `IN_COUNTY`, so the model has support at the edges.
+- **Collar:** our DEM, bilinear, at the well. CWI is used only as a fallback and for the `ELEV_DISAGREE` flag (tolerances from §2).
+- **Total depth** is the deeper of `depth_drll` and `depth_comp`. Logs run to the drilled depth even when the well was backfilled; using the completed depth wrongly flagged 1,281 Dakota intervals.
+- Each interval keeps its CWI code, lithology and driller's description. It gets a `material` (none, coarse, fine, organic, fill, sediment, bedrock) and, for bedrock, a column unit. A code spanning two formations (e.g. OSPC) stores both an upper and a lower unit.
+- **Pick rules** (`build.rs`, `well_picks`, unit-tested):
+  - **Bedrock top** = top of the first bedrock interval.
+  - **Formation top** = each change to a different known unit going down. A combined-code interval gives only its upper unit's top.
+  - **`Below` picks** are censored constraints: if bedrock isn't reached, the bedrock top is below the deepest known sediment; if the well ends in unit U, the next unit's top is below the well bottom.
+  - **Flags:**
+    - `CONTACT_UNCERTAIN`: no record, a gap, or unknown-formation rock directly above.
+    - `OUT_OF_ORDER`: an older unit above a younger one.
+    - The well's location, elevation and driller-only flags are copied onto its picks.
+  - "Clean" = no flag.
+- The mapping file (`data/mappings/<County>.toml`, committed) lists every code seen in the extent's logs, with counts and meanings, and assigns each to a material or unit.
+  - Defaults come from CWI Appendix C.2 plus 30 newer member codes from the current online list (`str_code.txt`), e.g. OPMI Platteville/Mifflin and OSTN St. Peter/Tonti.
+  - Quaternary codes decode by their texture letter: F/G/H/R/N → coarse; C/I/J/L/W/P/T → fine; S → organic; B/U → sediment (texture unknown).
+  - The draft is marked `reviewed = false`, and `prune` refuses to delete raw data behind a package built from an unreviewed mapping.
+
+**Geology (`geology.bin`).** These are the atlas surficial polygons:
+- simplified with Douglas–Peucker at 2 m;
+- triangulated with earcut;
+- stored with the county outline (5 m).
+
+Polygons whose triangles miss more than 1% of their area are counted in QA: 3 per pilot.
+
+**Reference grids (`reference/*.bin`).** These are for validation only, so the app doesn't load them by default.
+- **Bedrock surfaces:** MGS D-04 bedrock topography, the atlas bedrock topography and the atlas depth to bedrock.
+- **Formation tops:** for Dakota, the 13 `Bedrock_surfaces` formation tops.
+- **Processing:** converted feet → metres and resampled (bilinear) to a 30 m grid aligned with the extent. This also handles the irregular Dakota grid (§3).
+
+With these in the package, `prune` can delete `derived/` without losing the M3/M5 answer keys.
+
+**Results (2026-12-02).**
+
+| | Dakota | Otter Tail |
+|---|---|---|
+| wells in extent (in county) | 18,725 (8,901) | 16,335 (14,393) |
+| with interpreted logs / reaching bedrock | 17,298 / 11,813 | 16,080 / **78** |
+| intervals (unmapped codes) | 79,385 (0) | 86,564 (0) |
+| bedrock-top picks: top (clean) / below | 11,813 (10,935) / 5,485 | 78 (69) / **16,002** |
+| our bedrock top ≠ CWI `depth2bdrk` by > 0.5 m | 101 | 4 |
+| collars disagreeing with the DEM | 996 | 641 |
+| package (dem / wells+intervals+picks / geology) | 46.1 MB (42.2 / 1.9 / 1.9) | 109.2 MB (90.3 / 1.4 / 17.5) |
+| reference grids | 16, 18.7 MB | 3, 18.9 MB |
+| build time | ~4 s | ~7 s |
+
+Otter Tail is the censored-data case: 99.5% of its bedrock information is "the top is deeper than X". The M3/M5 models must use `Below` picks as inequality constraints, not drop them.
+
+**End-to-end check: clean picks vs published surfaces** (pick − reference at the well, metres). The atlas surfaces were drawn from largely the same wells, so this checks our pipeline (coordinates, collars, feet → metres, resampling), not the model.
+
+| unit | reference | n | median | MAD | p90 \|d\| |
+|---|---|---|---|---|---|
+| bedrock top | Dakota atlas | 5,408 | +0.41 | 1.66 | 4.73 |
+| bedrock top | MGS D-04 (statewide) | 10,935 | +0.72 | 2.52 | 9.12 |
+| Prairie du Chien | atlas `opsh_top` | 3,774 | +0.35 | 1.55 | 4.79 |
+| St. Peter | atlas | 1,921 | +0.44 | 1.79 | 4.89 |
+| Jordan | atlas | 1,990 | +0.32 | 1.70 | 4.76 |
+| Platteville–Glenwood | atlas | 507 | +0.70 | 1.43 | 3.79 |
+| Tunnel City | atlas | 302 | +2.85 | 2.39 | 7.52 |
+| Mt. Simon | atlas | 45 | +5.25 | 2.99 | 11.43 |
+| bedrock top | Otter Tail atlas | 66 | +3.47 | 3.60 | 11.07 |
+
+The upper units agree to about 0.4 m, which confirms the chain. The deeper Cambrian offsets are §9 item 6. Otter Tail's handful of bedrock wells sit about 3.5 m above the atlas surface, which was also drawn from other data (geophysics, sand-and-gravel pits).
+
+**Disk.** A package is about 4% of the raw and converted data behind it: Dakota's 65 MB (with references) against 1,382 MB for `prune`. The statewide bulk (CWI tables, MGS vector layers) adds 2.4 GB, freed by `prune --statewide`.

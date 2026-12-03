@@ -66,6 +66,9 @@ const CONSERVANCY: &str = "https://conservancy.umn.edu/server/api";
 const LIDAR_VRT: &str = "https://g46prsaddst01.blob.core.windows.net/mntopo/dem_100k/2nd_Generation_Seamless_Lidar_DEM.vrt";
 const DEM_SVC: &str =
     "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer";
+/// First-generation statewide lidar (2008-2012). The 2nd-generation DEM still has
+/// gaps (e.g. south-east Dakota County, NoData in the COGs too), which this fills.
+const DEM1_SVC: &str = "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/1st_Generation_DEM_Data/ImageServer";
 const D04_SVC: &str = "https://mgs-gispub.mngs.umn.edu/arcgis/rest/services/mosaics/D_04_Minnesota_Bedrock_Topography_2025/ImageServer";
 const D03_SVC: &str = "https://mgs-gispub.mngs.umn.edu/arcgis/rest/services/mosaics/D_03_Depth_to_Bedrock_2025/ImageServer";
 const D05_SVC: &str = "https://services.arcgis.com/8df8p0NlLFEShl0r/arcgis/rest/services/D_05_Bedrock_Geology_2025/FeatureServer";
@@ -556,6 +559,13 @@ pub fn county(ctx: &mut Ctx, c: County, o: CountyOpts) -> Result<()> {
             10.0,
             DEM_LIC,
             "lidar DEM, 10 m nearest-neighbour",
+        ),
+        (
+            DEM1_SVC,
+            format!("dem/{slug}/dem1_10m"),
+            10.0,
+            DEM_LIC,
+            "1st-generation lidar DEM (2008-2012), 10 m nearest-neighbour; fills 2nd-generation gaps",
         ),
         (
             D04_SVC,

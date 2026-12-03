@@ -1,16 +1,25 @@
-//! `ingest`: download source data with provenance, and (from M1) build county packages.
+//! `ingest`: download source data with provenance and build county packages.
 //!
 //! ```text
 //! ingest fetch all                       # statewide sources + pilot counties
 //! ingest fetch statewide [--only cwi,surficial-geology]
 //! ingest fetch county "Otter Tail" [--quaternary-grids | --atlas-all]
 //! ingest verify                          # re-hash everything in data/manifest.json
+//! ingest convert Dakota                  # atlas FGDB -> GeoTIFF/GeoJSON (GDAL in Docker)
+//! ingest mapping Dakota                  # draft data/mappings/Dakota.toml for review
+//! ingest build [Dakota ...]              # data/processed/<County>/ + manifest.json
+//! ingest prune Dakota [--statewide] [--dry-run]
 //! ```
 
 mod arcgis;
+mod build;
 mod convert;
+mod cwi;
+mod geom;
 mod manifest;
+mod mapping;
 mod net;
+mod prune;
 mod sources;
 mod tiff;
 mod util;
@@ -61,6 +70,37 @@ enum Cmd {
         #[arg(required = true)]
         paths: Vec<String>,
     },
+    /// Draft data/mappings/<County>.toml (CWI code -> model) from the codes in the county's wells.
+    Mapping {
+        name: String,
+        /// Overwrite an existing mapping file (losing any review edits).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Build the processed county package(s) in data/processed/ and refresh its manifest.json.
+    Build {
+        /// County names; default: the pilot counties.
+        names: Vec<String>,
+    },
+    /// Delete raw and converted data that a verified package has made redundant
+    /// (re-fetchable; manifest entries are dropped with the files).
+    Prune {
+        /// Counties whose clips, atlas files and conversions to delete.
+        names: Vec<String>,
+        /// Also delete the bulk statewide downloads (CWI tables, MGS vector layers).
+        #[arg(long)]
+        statewide: bool,
+        /// Show what would be deleted without deleting it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+fn counties(names: &[String]) -> Result<Vec<County>> {
+    names
+        .iter()
+        .map(|n| County::from_name(n).ok_or_else(|| anyhow!("unknown county {n:?}")))
+        .collect()
 }
 
 #[derive(Subcommand)]
@@ -121,6 +161,36 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Verify => verify(&cli.data),
         Cmd::Forget { paths } => forget(&cli.data, &paths),
+        Cmd::Mapping { name, force } => {
+            build::draft_mapping(&cli.data, counties(&[name])?[0], force)
+        }
+        Cmd::Build { names } => {
+            let cs = if names.is_empty() {
+                counties(&sources::PILOTS.map(String::from))?
+            } else {
+                counties(&names)?
+            };
+            for c in cs {
+                build::build(&cli.data, c)?;
+            }
+            Ok(())
+        }
+        Cmd::Prune {
+            names,
+            statewide,
+            dry_run,
+        } => {
+            if names.is_empty() && !statewide {
+                bail!("name counties to prune, and/or pass --statewide");
+            }
+            for c in counties(&names)? {
+                prune::county(&cli.data, c, dry_run)?;
+            }
+            if statewide {
+                prune::statewide(&cli.data, dry_run)?;
+            }
+            Ok(())
+        }
         Cmd::Convert {
             names,
             quaternary_grids,
