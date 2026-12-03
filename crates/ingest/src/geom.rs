@@ -32,6 +32,12 @@ enum Geometry {
     MultiPolygon {
         coordinates: Vec<Vec<Vec<Vec<f64>>>>,
     },
+    LineString {
+        coordinates: Vec<Vec<f64>>,
+    },
+    MultiLineString {
+        coordinates: Vec<Vec<Vec<f64>>>,
+    },
     #[serde(other)]
     Other,
 }
@@ -254,6 +260,70 @@ pub fn coverage(g: &Geology, p: usize) -> (f64, f64) {
         poly += if k == 0 { a } else { -a };
     }
     (tri, poly)
+}
+
+/// A polyline in absolute map coordinates.
+pub type Line = Vec<[f64; 2]>;
+
+/// Polylines of a GeoJSON file (LineString and MultiLineString), each with
+/// its feature's properties.
+pub fn read_lines(path: &Path) -> Result<Vec<(serde_json::Map<String, serde_json::Value>, Line)>> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let fc: Collection =
+        serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
+    let pt = |c: &[Vec<f64>]| -> Line {
+        c.iter()
+            .filter(|p| p.len() >= 2)
+            .map(|p| [p[0], p[1]])
+            .collect()
+    };
+    let mut out = Vec::new();
+    for f in fc.features {
+        match f.geometry {
+            Some(Geometry::LineString { coordinates }) => {
+                out.push((f.properties, pt(&coordinates)))
+            }
+            Some(Geometry::MultiLineString { coordinates }) => {
+                for c in coordinates {
+                    out.push((f.properties.clone(), pt(&c)));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Douglas–Peucker for an open polyline (endpoints kept).
+pub fn simplify_line(l: &[[f64; 2]], tol: f64) -> Line {
+    if l.len() <= 2 {
+        return l.to_vec();
+    }
+    let mut keep = vec![false; l.len()];
+    keep[0] = true;
+    keep[l.len() - 1] = true;
+    let mut stack = vec![(0, l.len() - 1)];
+    let t2 = tol * tol;
+    while let Some((a, b)) = stack.pop() {
+        let (mut best, mut bi) = (0.0, 0);
+        for i in a + 1..b {
+            let d = perp_dist2(l[i], l[a], l[b]);
+            if d > best {
+                best = d;
+                bi = i;
+            }
+        }
+        if best > t2 {
+            keep[bi] = true;
+            stack.push((a, bi));
+            stack.push((bi, b));
+        }
+    }
+    l.iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| *p)
+        .collect()
 }
 
 #[cfg(test)]

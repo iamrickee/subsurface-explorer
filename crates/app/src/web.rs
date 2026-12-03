@@ -71,7 +71,16 @@ fn getter(files: &HashMap<String, Vec<u8>>) -> impl Fn(&str) -> Result<Vec<u8>> 
 /// Fetch and parse the state view's data from `base` (e.g. "data").
 pub async fn load_state(base: &str) -> Result<StateData> {
     let rels: Vec<String> = data::STATE_FILES.iter().map(|s| s.to_string()).collect();
-    let files = fetch_all(base, &rels, None).await?;
+    let mut files = fetch_all(base, &rels, None).await?;
+    // The base map is optional: a site published without it still works.
+    for rel in data::STATE_OPTIONAL {
+        let url = format!("{base}/{rel}");
+        if let Ok(f) = start(&url)
+            && let Ok(b) = finish(&url, f).await
+        {
+            files.insert(rel.to_string(), b);
+        }
+    }
     data::parse_state(base, getter(&files))
 }
 

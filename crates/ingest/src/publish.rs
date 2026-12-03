@@ -25,6 +25,11 @@ fn county_files(meta: &Meta) -> Vec<String> {
         v.push(format!("surfaces/{}", s.mean_file));
         v.push(format!("surfaces/{}", s.sd_file));
     }
+    for f in &meta.files {
+        if f.name.starts_with("basemap/") {
+            v.push(f.name.clone());
+        }
+    }
     v
 }
 
@@ -49,6 +54,11 @@ pub fn publish(data: &Path, out: &Path) -> Result<()> {
     let mut state = 0;
     for f in ["state/meta.json", "state/dem.bin", "state/counties.bin"] {
         state += copy(&src.join(f), &out.join(f))?;
+    }
+    for f in ["state/basemap/lines.bin", "state/basemap/water.bin"] {
+        if src.join(f).is_file() {
+            state += copy(&src.join(f), &out.join(f))?;
+        }
     }
     let mut manifest: Manifest = serde_json::from_slice(&fs::read(src.join("manifest.json"))?)?;
     let mut rows = Vec::new();

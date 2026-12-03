@@ -1,4 +1,4 @@
-# Map rendering (M2)
+# Map rendering (M2, M7)
 
 How the `render` and `app` crates draw the terrain map, how its speed was measured, and what is
 still missing.
@@ -12,11 +12,14 @@ The map is a top-down view in UTM zone 15N metres. Each frame draws, in order:
    terrain has a hole inside the state, this shows through.
 2. **State terrain.** A 250 m statewide grid (`data/processed/state/dem.bin`, 5.4 MB).
 3. **County terrain**, when a county is open: the package's 10 m grid.
-4. **County fills.** Grey over counties without data (and, in county view, over the other
+4. **Lakes and river areas** (M7): NHD polygons, the state's simplified set and, in county view,
+   the county's full-detail set, filled with the overlay pipeline.
+5. **County fills.** Grey over counties without data (and, in county view, over the other
    counties), plus the hover highlight.
-5. **egui shapes.** County outlines, labels, the scale bar and tooltips.
+6. **Rivers and roads** (M7): the line pipeline below.
+7. **egui shapes.** County outlines, labels, wells, the section line, the scale bar and tooltips.
 
-Layers 1–4 are one egui paint callback that runs hand-written wgpu pipelines. Layer 5 is
+Layers 1–6 are one egui paint callback that runs hand-written wgpu pipelines. Layer 7 is
 ordinary egui painting.
 
 ## Terrain
@@ -189,6 +192,32 @@ The spec's target is a section update in under 16 ms after a line change; all bu
 first section met it. Most of each frame goes to egui tessellating the section on the CPU
 (hundreds of well intervals and ~4,000-point strips), not to sampling it.
 
+## Rivers, lakes and roads (M7)
+
+`ingest basemap` packs NHD flowlines and TIGER roads into a `Lines` package section: vertices
+column by column, a start index per polyline and a class per polyline (river, primary road,
+secondary road). Two detail levels are built:
+
+| | Line tolerance | Kept | Size |
+|---|---|---|---|
+| State (`state/basemap/`) | 100–150 m Douglas–Peucker | named rivers ≥ 40 km long, lakes ≥ 10 km², river areas ≥ 2 km², clipped to Minnesota | 1.4 MB |
+| County (`<County>/basemap/`) | 5 m | everything in the county's extent, islands kept | 0.3 MB (Dakota), 0.7 MB (Otter Tail) |
+
+**Lines are drawn as instanced quads** (`lines.wgsl`). Each instance is one segment a→b with
+a class. The vertex shader widens it by a constant number of pixels (half the class width plus
+one pixel for anti-aliasing) and extends both ends by the same amount: square caps, so joints
+between segments have no gaps. The fragment shader fades the outer pixel by the distance from
+the centreline. Width and colour per class come from a uniform, so the zoom-dependent styling
+(thinner, fainter rivers and no secondary roads when zoomed out past 250 m per point) costs
+nothing to change. A width of 0 hides a class: its vertices go off screen.
+
+**Two detail levels without double lines.** When a county is open, the state lines skip every
+fragment inside the county's extent (an exclusion box in the uniform), and the county's own lines
+are drawn there instead.
+
+The GPU test `lines_have_width_colour_and_exclusion` renders lines offscreen and checks their
+pixel width, colour, a hidden class and the exclusion box.
+
 ## Limits and next steps
 
 - **No laptop measurement yet.** The 60 fps target hasn't been measured on an actual laptop.
@@ -196,7 +225,9 @@ first section met it. Most of each frame goes to egui tessellating the section o
 - **The web build** (M6) runs on WebGPU and WebGL2; the WebGL2 fixes are in [WEB.md](WEB.md).
 - **The state base map is 250 m.** Zoomed into a county that has no package, the terrain is
   blurry.
-- **Lakes inside the 10 m county DEMs** are hydro-flattened surfaces with data, so they're
-  shaded as flat ground, not drawn as water.
+- **Lakes inside the 10 m county DEMs** are hydro-flattened surfaces with data. Since M7 the
+  NHD lake polygons are drawn over them in blue.
+- **Line joints are square-capped**, not mitred: at sharp bends of thick lines the corner is
+  slightly clipped. At 1–2 px it isn't visible.
 - **Geology polygons** aren't drawn yet. They are in the packages, and the overlay pipeline can
   already draw triangulated polygons. Wells are drawn as dots with egui once zoomed in.

@@ -813,6 +813,312 @@
       "note": "atlas item/bitstream index"
     },
     {
+      "path": "raw/basemap/nhd_lakes/p000000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 1662538,
+      "sha256": "5eea150d422fe9ece3fa2a89c0c433ebd09fd93a08a4d2e652ae5d3c1a677697",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p002000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 1439211,
+      "sha256": "0fc95e823c585839511ebe90bb3197b8b3e074cba3c6c2727655ba2b377c56b4",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p004000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2325244,
+      "sha256": "501916c09af67ad59b7191afedb0bdb8e648fc7646f8df94c69be358b8792539",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p006000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2803296,
+      "sha256": "00ee563995452f315483228975de602c0fb26cc5dd3db40f11a51ebd0cb72425",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p008000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 4617997,
+      "sha256": "d3bf036848a27d6f476f32458ac7ca3aba4eb27a5a520bb1daacd3984f660c30",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p010000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2626403,
+      "sha256": "5c908cca41682aef0f33b49cb2a38d0eeaf0acbfe222120a3d601dceb2862fc4",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p012000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2779859,
+      "sha256": "cd25277c449056308ec670628b04ad2bb062105d7d1fa415c57fe79c12c60133",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p014000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2338110,
+      "sha256": "381321353362a01502beacae050b1759b7be1f39a0fa889146f9650142379e8e",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p016000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2911185,
+      "sha256": "bc4f1bc02896cee592a62b90d1ce3af055e06404164338dea6b5de823ac3b202",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_lakes/p018000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/14",
+      "downloaded": "2026-12-03",
+      "size": 2988740,
+      "sha256": "de0edf64c84aad36a7be7dd5d1e383a6a1a5e7543818bc52ee27a83486294c9c",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD lakes and reservoirs over 5 ha, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_river_areas/p000000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/16",
+      "downloaded": "2026-12-03",
+      "size": 2465388,
+      "sha256": "be40f7c592f094ba6796f41330f6357c1cfd5b5710d53ee58de14e227649b867",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD wide rivers mapped as areas, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_river_areas/p002000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/16",
+      "downloaded": "2026-12-03",
+      "size": 2580593,
+      "sha256": "6f80a2b97ae7f5ab18a3a6c88a997424e471f3e3abf191f346f6009aeddeb6d6",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD wide rivers mapped as areas, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_river_areas/p004000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/16",
+      "downloaded": "2026-12-03",
+      "size": 3480651,
+      "sha256": "13a505eae8c3214d84a39e2c594daaf7f10c639e1678acf65a6e7d71377b7981",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD wide rivers mapped as areas, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p000000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 538480,
+      "sha256": "cac5955a4459f0676ae48480e1081cda185ad799b0c603af1fdaf7cb40c3ab0f",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p002000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 673654,
+      "sha256": "df94de2287eafea9fa7fa25c93c829e64dbf5094f1c74676c4bced5bb7e5fdbd",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p004000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 690321,
+      "sha256": "fe1a787aaa3421abd2d9d7b31233079a50451b0fe9cc3f3ac8d72aeba77627f3",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p006000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 675468,
+      "sha256": "c0bc12a64dfda1fa52c5af493df9a06a7a9071000f4956936c0d917b5bbe49b6",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p008000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 686682,
+      "sha256": "b90cf79d8d92065bf2e9df2ab8ec1bb7981a5fa3a6936c840e8d913e93895ab8",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p010000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 636540,
+      "sha256": "b8e4299883e77527d9b9f83d09e88b0029e32718964371933d03ddd8a86a449f",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p012000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 660728,
+      "sha256": "61a9b8744abeb9f510ee18076c411e3738f4619d3fa8fee4dae97f3e40fc2fc2",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p014000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 629438,
+      "sha256": "64ecdddb0c6b76883b7ae0cdff7bee7ce9674c7d99f0aa1e066cd7f68935622d",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p016000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 633713,
+      "sha256": "8435fc1f4c10fe71f7bb22f2fd9472b88a65afb39162e7f83042a35f3b55cb96",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p018000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 637970,
+      "sha256": "828d163bd964e0e39ae471cbe0fb88202a5c8ac217299a4b0c3544ff54b9aee2",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p020000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 626608,
+      "sha256": "ab3308f759e17db9eb3b33adbfa7b18b912e52cb4123af3a64f1733fe321031f",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p022000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 638670,
+      "sha256": "fd0672c7181b6f38683e443080cfdde37a4bcffa80e93e595320d49191fb545f",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p024000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 613388,
+      "sha256": "2111af4065398b52f082e52fbb02736a326c26e9c74f8a12aa1c07101ddb123c",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p026000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 653043,
+      "sha256": "b0e7bf740f524926319386095b565b3e5fd1da12fd22735de892ae0c324ec831",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p028000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 625841,
+      "sha256": "cf379a04240606bf9c0fb413603ff6aa133e174f845e9e91c46e94ea7238a938",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/nhd_rivers/p030000.geojson",
+      "url": "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer/5",
+      "downloaded": "2026-12-03",
+      "size": 641067,
+      "sha256": "daedce15515ea82287fc9451dba8d3f97f5c8489ba4830b0fea1c57a699fcb06",
+      "license": "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.",
+      "note": "NHD flowlines of named rivers, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/tiger_primary_roads/p000000.geojson",
+      "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/2",
+      "downloaded": "2026-12-03",
+      "size": 261128,
+      "sha256": "111696b0799f8fde5eeb8b8f2c5997fafb18eae23197bf3a673f785eefd6d995",
+      "license": "U.S. Census Bureau TIGER/Line; public domain.",
+      "note": "TIGER primary roads in Minnesota, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/tiger_secondary_roads/p000000.geojson",
+      "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/6",
+      "downloaded": "2026-12-03",
+      "size": 471718,
+      "sha256": "170e7f87d9902eb327a2c685736ea8c0bb01e46a36df5ee41edad78f1875e39e",
+      "license": "U.S. Census Bureau TIGER/Line; public domain.",
+      "note": "TIGER secondary roads in Minnesota, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/tiger_secondary_roads/p002000.geojson",
+      "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/6",
+      "downloaded": "2026-12-03",
+      "size": 521496,
+      "sha256": "cfb2fa25e48661fa390db5e8699e4e25d7de3efe1a85e47a204d6734fe218d0c",
+      "license": "U.S. Census Bureau TIGER/Line; public domain.",
+      "note": "TIGER secondary roads in Minnesota, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/tiger_secondary_roads/p004000.geojson",
+      "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/6",
+      "downloaded": "2026-12-03",
+      "size": 661425,
+      "sha256": "695e1b9be59737485c5b5c4ddf2723771da22e9d72f8a04c871e9ef4a704f63d",
+      "license": "U.S. Census Bureau TIGER/Line; public domain.",
+      "note": "TIGER secondary roads in Minnesota, simplified to 10 m"
+    },
+    {
+      "path": "raw/basemap/tiger_secondary_roads/p006000.geojson",
+      "url": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/6",
+      "downloaded": "2026-12-03",
+      "size": 376979,
+      "sha256": "ce86237683379dd48dfd3dda381617db4bfce66c27a436c8adfcfa6d914ff8a7",
+      "license": "U.S. Census Bureau TIGER/Line; public domain.",
+      "note": "TIGER secondary roads in Minnesota, simplified to 10 m"
+    },
+    {
       "path": "raw/boundaries/1382_bdry_state_of_minnesota.gpkg",
       "url": "https://operations.gis.data.mn.gov/api/publicdownload/download/1382/bdry_state_of_minnesota.gpkg",
       "downloaded": "2026-12-01",

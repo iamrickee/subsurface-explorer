@@ -46,6 +46,8 @@ pub struct SectionTool {
     pub ve_used: f32,
     /// Use the bedrock surface that also honours wells ending in sediment.
     pub honour_constraints: bool,
+    /// A well clicked in the section this frame (row in `wells`), for the inspector.
+    pub clicked_well: Option<usize>,
     /// P(sand and gravel) over the current section, once computed.
     texture: Option<TexGrid>,
     /// (section generation, result) of a texture computation in flight.
@@ -74,6 +76,7 @@ impl Default for SectionTool {
             plot_rect: None,
             ve_used: 1.0,
             honour_constraints: false,
+            clicked_well: None,
             texture: None,
             tex_job: None,
             frames_unchanged: 0,
@@ -81,7 +84,7 @@ impl Default for SectionTool {
     }
 }
 
-fn material_colour(m: Option<Material>) -> Color32 {
+pub(crate) fn material_colour(m: Option<Material>) -> Color32 {
     match m {
         Some(Material::Coarse) => Color32::from_rgb(232, 196, 72),
         Some(Material::Fine) => Color32::from_rgb(120, 146, 116),
@@ -99,6 +102,20 @@ const GROUND: Color32 = Color32::from_rgb(70, 52, 34);
 const BEDROCK_LINE: Color32 = Color32::from_rgb(130, 50, 42);
 
 impl SectionTool {
+    /// A tool with start-up settings (from a shared link).
+    pub fn with_settings(ve: Option<f32>, buffer: Option<f64>, constrained: bool) -> Self {
+        let mut s = Self::default();
+        if let Some(v) = ve {
+            s.ve_auto = false;
+            s.ve = v.clamp(1.0, 200.0);
+        }
+        if let Some(b) = buffer {
+            s.buffer_m = b.clamp(50.0, 2000.0);
+        }
+        s.honour_constraints = constrained;
+        s
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }
@@ -471,7 +488,7 @@ impl SectionTool {
                 .min(ui.available_height())
                 .max(10.0),
         );
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         self.plot_rect = Some(rect);
         let layout = Layout::new(
             &sec,
@@ -508,6 +525,11 @@ impl SectionTool {
                     Stroke::new(1.0, Color32::from_black_alpha(90)),
                 );
                 let well = hit_well(&sec, c, &layout, local);
+                if resp.clicked()
+                    && let Some(w) = well
+                {
+                    self.clicked_well = Some(c.logged_row[sec.wells[w].well]);
+                }
                 resp.on_hover_ui_at_pointer(|ui| match well {
                     Some(w) => well_tooltip(ui, c, &sec.wells[w]),
                     None => point_tooltip(ui, &sec, ks, c, self.texture.as_ref(), z),

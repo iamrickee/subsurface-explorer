@@ -19,6 +19,13 @@ cargo test --release -p engine                         # synthetic and unit test
 The run is deterministic (fixed seed) and takes about 25 s. It also writes
 `data/processed/<County>/validation.json`.
 
+The figures below are drawn from that report by `tools/figures.py` (standard-library Python;
+it runs in the pinned GDAL image if there is no local Python):
+
+```sh
+docker run --rm -v "$PWD:/w" -w /w ghcr.io/osgeo/gdal:ubuntu-small-3.13.2 python3 tools/figures.py
+```
+
 ## Method
 
 ### Data
@@ -120,6 +127,8 @@ There are 10,888 bedrock tops. The variogram of depth is exponential, with a nug
 | IDW | 5.70 / 9.12 | 10.02 / 15.02 | 13.84 / 19.55 | 16.45 / 23.37 |
 | Ordinary kriging | 6.21 / 9.30 | 9.73 / 14.02 | 13.19 / 18.07 | 15.65 / 21.65 |
 
+![RMSE of IDW and ordinary kriging under four hold-out schemes](figures/holdout.svg)
+
 Random folds report errors 1.9–2.4 times smaller than 5 km blocks. They also rank IDW above
 kriging, because with a neighbour 200 m away the nearest values win. Kriging's advantage
 appears once the model has to interpolate.
@@ -201,6 +210,8 @@ cake top. RMSE in metres:
 | Mt. Simon Sandstone | 82 | 26.7 | **20.3** | 30.4 | 79% → 85% |
 | Precambrian | 40 | 30.8 | **21.6** | 29.8 | 80% → 90% |
 | **All tops pooled** | 8,918 | 18.7 | 15.3 | **12.3** | 94% (calibrated) |
+
+![RMSE of formation tops by unit and method](figures/formations.svg)
 
 **Kriging wins where the data are.** The pooled RMSE is 12.3 m against IDW's 15.3 m and the
 nearest well's 18.7 m. The main aquifer and aquitard tops are within 5–8 m: the St. Peter,
@@ -322,6 +333,8 @@ is within 0.05 of the observed share except one (Dakota's 0.2–0.3 bin: 0.26 pr
 observed). No predictions are left below 0.1 or above 0.9, which is the honest range for this
 data. The full reliability tables are in [validation/results.md](validation/results.md).
 
+![Reliability diagram: predicted against observed share of sand and gravel](figures/reliability.svg)
+
 **What this means.** Calibrated kriging beats every baseline, but only slightly beats
 calibrated IDW. The skill is real but modest, especially in Otter Tail's thinly layered drift.
 That's why the app shows sand and gravel as a probability shading rather than drawing sand
@@ -337,7 +350,6 @@ That's the whole county, on 6 cores (Ryzen 5 9600X), with 0 cells falling back t
 
 ## Not yet done
 
-- **Figures.** Error maps and calibration plots come with the app's validation panel (M7).
 - **A second reference surface** for the deepest Cambrian units, to shorten their chain of
   thicknesses.
 - **Otter Tail's column.** It has almost no buried formation tops (1 Precambrian, 1

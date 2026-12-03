@@ -127,6 +127,43 @@ pub struct MapFrame {
     pub underlays: Vec<(usize, Arc<OverlayUniform>)>,
     /// Overlay meshes to draw after the terrain: (mesh id, uniforms).
     pub overlays: Vec<(usize, Arc<OverlayUniform>)>,
+    /// Line meshes (rivers, roads) to draw last: (mesh id, uniforms).
+    pub lines: Vec<(usize, Arc<LineUniform>)>,
+}
+
+/// One polyline segment for the line pipeline (mesh-origin metres).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LineInstance {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub class: u32,
+    pub _pad: u32,
+}
+
+/// Line classes per mesh (matches `lines.wgsl`).
+pub const LINE_CLASSES: usize = 8;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct LineUniform {
+    pub offset: [f32; 2],
+    pub half: [f32; 2],
+    /// x: metres per physical pixel; y: 1 if the target is sRGB.
+    pub params: [f32; 4],
+    /// Camera-relative box (xmin, ymin, xmax, ymax) not to draw in.
+    pub exclude: [f32; 4],
+    /// Premultiplied colour per class.
+    pub colors: [[f32; 4]; LINE_CLASSES],
+    /// Width in pixels per class, packed 4 to a vec4 (0 hides a class).
+    pub widths: [[f32; 4]; LINE_CLASSES / 4],
+}
+
+struct LineMesh {
+    segments: wgpu::Buffer,
+    count: u32,
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
 }
 
 struct LayerTex {
@@ -153,6 +190,8 @@ pub struct MapGpu {
     instances: wgpu::Buffer,
     instance_cap: usize,
     overlays: Vec<Option<OverlayMesh>>,
+    line_pipeline: wgpu::RenderPipeline,
+    line_meshes: Vec<Option<LineMesh>>,
     srgb: bool,
 }
 
@@ -373,8 +412,48 @@ impl MapGpu {
                 }
             })
             .collect();
+        let ln_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("lines.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("lines.wgsl").into()),
+        });
+        let ln_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lines"),
+            bind_group_layouts: &[Some(&ov_layout)],
+            immediate_size: 0,
+        });
+        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("lines"),
+            layout: Some(&ln_pl),
+            vertex: wgpu::VertexState {
+                module: &ln_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<LineInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32],
+                })],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample,
+            fragment: Some(wgpu::FragmentState {
+                module: &ln_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(premultiplied()),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let instance_cap = 1024;
         Self {
+            line_pipeline,
+            line_meshes: Vec::new(),
             terrain,
             overlay,
             view_buf,
@@ -499,6 +578,11 @@ impl MapGpu {
                 queue.write_buffer(&m.uniform, 0, bytemuck::bytes_of(&**u));
             }
         }
+        for (id, u) in &f.lines {
+            if let Some(Some(m)) = self.line_meshes.get(*id) {
+                queue.write_buffer(&m.uniform, 0, bytemuck::bytes_of(&**u));
+            }
+        }
     }
 
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>, f: &MapFrame) {
@@ -525,6 +609,16 @@ impl MapGpu {
             }
         }
         self.draw_overlays(pass, &f.overlays);
+        for (id, _) in &f.lines {
+            if let Some(Some(m)) = self.line_meshes.get(*id)
+                && m.count > 0
+            {
+                pass.set_pipeline(&self.line_pipeline);
+                pass.set_bind_group(0, &m.bind_group, &[]);
+                pass.set_vertex_buffer(0, m.segments.slice(..));
+                pass.draw(0..6, 0..m.count);
+            }
+        }
     }
 
     fn draw_overlays(
@@ -594,6 +688,52 @@ pub fn gl_safe_layers(want: u32, max: u32) -> u32 {
         n -= 1;
     }
     n
+}
+
+impl MapGpu {
+    /// Install (or replace) line mesh `id`.
+    pub fn set_lines(&mut self, device: &wgpu::Device, id: usize, segments: &[LineInstance]) {
+        use wgpu::util::DeviceExt;
+        if self.line_meshes.len() <= id {
+            self.line_meshes.resize_with(id + 1, || None);
+        }
+        // A zero-size buffer is invalid: keep one dummy segment.
+        let data: &[LineInstance] = if segments.is_empty() {
+            &[LineInstance {
+                a: [0.0; 2],
+                b: [0.0; 2],
+                class: 0,
+                _pad: 0,
+            }]
+        } else {
+            segments
+        };
+        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("line segments"),
+            contents: bytemuck::cast_slice(data),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("line uniform"),
+            size: std::mem::size_of::<LineUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lines"),
+            layout: &self.ov_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        self.line_meshes[id] = Some(LineMesh {
+            segments: buf,
+            count: segments.len() as u32,
+            uniform,
+            bind_group,
+        });
+    }
 }
 
 #[cfg(test)]

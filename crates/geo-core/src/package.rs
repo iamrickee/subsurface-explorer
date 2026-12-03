@@ -1359,3 +1359,95 @@ mod tests {
         assert_eq!(m.unit_id(BEDROCK_TOP), "bedrock_top");
     }
 }
+
+// ---------------------------------------------------------------- base-map lines
+
+const LINES_VERSION: u16 = 1;
+
+/// Polylines for the base map (rivers, roads), relative to the package origin.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lines {
+    /// Class names, e.g. "river", "primary road"; `line_class` indexes them.
+    pub classes: Vec<String>,
+    pub x: Vec<f32>,
+    pub y: Vec<f32>,
+    /// Line l is vertices `line_start[l]..line_start[l + 1]`.
+    pub line_start: Vec<u32>,
+    pub line_class: Vec<u8>,
+    /// Feature names (e.g. "Minnesota River"), one per line.
+    pub name: Dict,
+}
+
+impl Lines {
+    pub fn len(&self) -> usize {
+        self.line_class.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.line_class.is_empty()
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.strs(&self.classes);
+        w.f32s(&self.x);
+        w.f32s(&self.y);
+        w.u32s(&self.line_start);
+        w.u8s(&self.line_class);
+        self.name.write(&mut w);
+        pack::seal(Kind::Lines, LINES_VERSION, &w.buf)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Lines> {
+        let body = pack::open(bytes, Kind::Lines, LINES_VERSION)?;
+        let mut r = Reader::new(&body);
+        let l = Lines {
+            classes: r.strs()?,
+            x: r.f32s()?,
+            y: r.f32s()?,
+            line_start: r.u32s()?,
+            line_class: r.u8s()?,
+            name: Dict::read(&mut r)?,
+        };
+        r.finish()?;
+        let n = l.line_class.len();
+        check_len("lines", n, &[("names", l.name.len())])?;
+        check_len("line vertices", l.x.len(), &[("y", l.y.len())])?;
+        if l.line_start.len() != n + 1
+            || l.line_start.first() != Some(&0)
+            || l.line_start.last().map(|&v| v as usize) != Some(l.x.len())
+            || l.line_start.windows(2).any(|w| w[0] > w[1])
+        {
+            return invalid("line ranges are inconsistent");
+        }
+        if l.line_class.iter().any(|&c| c as usize >= l.classes.len()) {
+            return invalid("line class out of range");
+        }
+        Ok(l)
+    }
+}
+
+#[cfg(test)]
+mod lines_tests {
+    use super::*;
+
+    #[test]
+    fn lines_round_trip_and_reject_bad_ranges() {
+        let mut name = Dict::default();
+        name.push("Minnesota River");
+        name.push("");
+        let l = Lines {
+            classes: vec!["river".into(), "road".into()],
+            x: vec![0.0, 1.0, 2.0, 5.0, 6.0],
+            y: vec![0.0, 1.0, 0.5, 5.0, 4.0],
+            line_start: vec![0, 3, 5],
+            line_class: vec![0, 1],
+            name,
+        };
+        let back = Lines::decode(&l.encode()).unwrap();
+        assert_eq!(back, l);
+        let mut bad = l.clone();
+        bad.line_start = vec![0, 4, 3];
+        assert!(Lines::decode(&bad.encode()).is_err());
+    }
+}

@@ -1,8 +1,21 @@
 # Modelling method
 
-How the engine turns well logs into the surfaces a cross-section is drawn from, as of M5: the
-bedrock surface, the full formation column, and the sand-and-gravel probability in the glacial
-drift. The accuracy evidence is in [VALIDATION.md](VALIDATION.md).
+How the engine turns well logs into the surfaces a cross-section is drawn from: the bedrock
+surface, the full formation column, and the sand-and-gravel probability in the glacial drift.
+The accuracy evidence is in [VALIDATION.md](VALIDATION.md).
+
+**In short.**
+
+1. Every surface is a depth or thickness below the one above it, starting from the lidar
+   ground, so layers can't cross.
+2. Each is interpolated by ordinary kriging with a fitted variogram, and comes with a
+   predictive standard deviation.
+3. The bedrock column is a stack of unit thicknesses hung from the best-sampled formation top,
+   then cut by the bedrock surface where valleys eroded it.
+4. Wells that never reached bedrock become "deeper than" constraints.
+5. The glacial drift is a 3D probability of sand and gravel, not fixed layers.
+6. Every uncertainty is checked, and where needed calibrated, against wells held out in whole
+   5 km blocks.
 
 ## Surfaces are hung below the ground as thicknesses
 
@@ -163,6 +176,23 @@ unit's reference and thickness grids and stacks them at each station. It also sh
 well the surface was fitted to, and nearby wells projected onto the line. With the full
 column a section takes about 1.5 ms (p99 under 4 ms), so it follows a dragged vertex every
 frame (RENDERING.md).
+
+## Comparing one well with the model
+
+The app's well inspector (M7) samples the same baked grids at the well's location:
+- the bedrock depth with its 95% band;
+- every unit's cake top;
+- P(sand and gravel) every 2 m down the modelled drift.
+
+It sets them beside the driller's log. It reports:
+- the logged bedrock depth against the model's, or for a well that stops in sediment, how far
+  it was logged;
+- how many of the logged bedrock intervals the model's column assigns to the same formation
+  (at each interval's midpoint).
+
+The well was one of those the grids were fitted to, so this is a consistency check and the
+inspector says so. The independent test is the blocked cross-validation in VALIDATION.md, where
+each well is scored by a model that never saw its block.
 
 ## What the model doesn't do yet
 

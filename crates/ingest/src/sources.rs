@@ -74,6 +74,14 @@ const D03_SVC: &str = "https://mgs-gispub.mngs.umn.edu/arcgis/rest/services/mosa
 const D05_SVC: &str = "https://services.arcgis.com/8df8p0NlLFEShl0r/arcgis/rest/services/D_05_Bedrock_Geology_2025/FeatureServer";
 const D05_LAYERS: [u32; 16] = [1, 2, 3, 4, 6, 8, 9, 10, 11, 13, 14, 16, 17, 18, 19, 21];
 const D01_LAYER: &str = "https://services.arcgis.com/8df8p0NlLFEShl0r/arcgis/rest/services/D_01_Surficial_Geology_WFL1/FeatureServer/0";
+/// National Hydrography Dataset, hosted by the MPCA (federal, public domain).
+const NHD_SVC: &str = "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_pca/water_national_hydrography_data/FeatureServer";
+/// Census TIGERweb roads (federal, public domain).
+const TIGER_SVC: &str =
+    "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer";
+pub const NHD_LIC: &str =
+    "USGS National Hydrography Dataset (via MPCA); public domain; acknowledgment requested.";
+pub const TIGER_LIC: &str = "U.S. Census Bureau TIGER/Line; public domain.";
 
 /// Extent of the statewide lidar DEM service (EPSG:26915), used for the 250 m state grids.
 pub const STATE_BBOX: Bbox = Bbox::new(188_000.0, 4_814_000.0, 740_000.0, 5_474_000.0);
@@ -127,6 +135,8 @@ pub enum Statewide {
     StateRasters,
     BedrockGeology,
     SurficialGeology,
+    /// Rivers, lakes and roads for the base map.
+    Basemap,
 }
 
 pub fn statewide(ctx: &mut Ctx, which: Statewide) -> Result<()> {
@@ -216,6 +226,77 @@ pub fn statewide(ctx: &mut Ctx, which: Statewide) -> Result<()> {
                     MGS_LIC,
                     "D-05 bedrock geology 2025, EPSG:26915",
                 )?;
+            }
+            Ok(())
+        }
+        Statewide::Basemap => {
+            let layers: [(&str, String, &str, &str, &str, bool, &str); 5] = [
+                (
+                    "nhd_rivers",
+                    format!("{NHD_SVC}/5"),
+                    "gnis_name LIKE '%River%'",
+                    "gnis_name",
+                    NHD_LIC,
+                    false,
+                    "NHD flowlines of named rivers, simplified to 10 m",
+                ),
+                (
+                    "nhd_lakes",
+                    format!("{NHD_SVC}/14"),
+                    "areasqkm > 0.05 AND ftype IN (390, 436)",
+                    "gnis_name,areasqkm",
+                    NHD_LIC,
+                    false,
+                    "NHD lakes and reservoirs over 5 ha, simplified to 10 m",
+                ),
+                (
+                    "nhd_river_areas",
+                    format!("{NHD_SVC}/16"),
+                    "ftype = 460",
+                    "gnis_name,areasqkm",
+                    NHD_LIC,
+                    false,
+                    "NHD wide rivers mapped as areas, simplified to 10 m",
+                ),
+                (
+                    "tiger_primary_roads",
+                    format!("{TIGER_SVC}/2"),
+                    "1=1",
+                    "NAME,MTFCC",
+                    TIGER_LIC,
+                    true,
+                    "TIGER primary roads in Minnesota, simplified to 10 m",
+                ),
+                (
+                    "tiger_secondary_roads",
+                    format!("{TIGER_SVC}/6"),
+                    "1=1",
+                    "NAME,MTFCC",
+                    TIGER_LIC,
+                    true,
+                    "TIGER secondary roads in Minnesota, simplified to 10 m",
+                ),
+            ];
+            for (name, url, where_, fields, lic, clip, note) in layers {
+                println!("  {name}");
+                let q = arcgis::Query {
+                    where_: where_.into(),
+                    envelope: clip.then_some(STATE_BBOX),
+                    max_offset: Some(10.0),
+                    out_fields: fields.into(),
+                };
+                let dir = ctx.raw.join("basemap").join(name);
+                arcgis::fetch_layer_query(
+                    &ctx.http,
+                    &mut ctx.man,
+                    &url,
+                    &q,
+                    &dir,
+                    ctx.refresh,
+                    lic,
+                    note,
+                )?;
+                ctx.man.save()?;
             }
             Ok(())
         }

@@ -52,6 +52,55 @@ fn page_files(dir: &Path) -> Result<Vec<PathBuf>> {
 
 /// Download every feature of `layer_url` (…/FeatureServer/N) as GeoJSON pages in
 /// EPSG:26915 under `dir`, and record each page in the manifest.
+/// Which features to fetch from a layer, and how.
+#[derive(Clone, Debug)]
+pub struct Query {
+    /// SQL where clause (unencoded).
+    pub where_: String,
+    /// Only features intersecting this box (EPSG:26915).
+    pub envelope: Option<Bbox>,
+    /// Server-side simplification tolerance, metres.
+    pub max_offset: Option<f64>,
+    pub out_fields: String,
+}
+
+impl Query {
+    pub fn all() -> Self {
+        Self {
+            where_: "1=1".into(),
+            envelope: None,
+            max_offset: None,
+            out_fields: "*".into(),
+        }
+    }
+
+    /// The filter part of a query string (where + geometry), URL-encoded.
+    fn filter(&self) -> String {
+        let mut s = format!("where={}", encode(&self.where_));
+        if let Some(b) = self.envelope {
+            s.push_str(&format!(
+                "&geometry={},{},{},{}&geometryType=esriGeometryEnvelope&inSR={EPSG_UTM15N}&spatialRel=esriSpatialRelIntersects",
+                b.xmin, b.ymin, b.xmax, b.ymax
+            ));
+        }
+        s
+    }
+}
+
+/// Percent-encode a query value.
+fn encode(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                o.push(b as char)
+            }
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
+}
+
 pub fn fetch_layer(
     http: &Http,
     man: &mut Manifest,
@@ -61,9 +110,49 @@ pub fn fetch_layer(
     license: &str,
     note: &str,
 ) -> Result<u64> {
+    fetch_layer_query(
+        http,
+        man,
+        layer_url,
+        &Query::all(),
+        dir,
+        refresh,
+        license,
+        note,
+    )
+}
+
+/// Page a layer's matching features into `dir` as GeoJSON in EPSG:26915.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_layer_query(
+    http: &Http,
+    man: &mut Manifest,
+    layer_url: &str,
+    q: &Query,
+    dir: &Path,
+    refresh: bool,
+    license: &str,
+    note: &str,
+) -> Result<u64> {
+    // The record's url names the query too, so changing a filter refetches.
+    let key = if q.where_ == "1=1"
+        && q.envelope.is_none()
+        && q.max_offset.is_none()
+        && q.out_fields == "*"
+    {
+        layer_url.to_string()
+    } else {
+        format!(
+            "{layer_url}?{}&maxAllowableOffset={:?}&outFields={}",
+            q.filter(),
+            q.max_offset,
+            q.out_fields
+        )
+    };
     let count = http
         .get_json(&format!(
-            "{layer_url}/query?where=1%3D1&returnCountOnly=true&f=json"
+            "{layer_url}/query?{}&returnCountOnly=true&f=json",
+            q.filter()
         ))?
         .get("count")
         .and_then(|c| c.as_u64())
@@ -83,7 +172,7 @@ pub fn fetch_layer(
             }
             if n == count {
                 have = Some(LayerRecord {
-                    url: layer_url.into(),
+                    url: key.clone(),
                     count,
                     pages: pages
                         .iter()
@@ -98,6 +187,7 @@ pub fn fetch_layer(
     if let Some(h) = &have
         && !refresh
         && h.count == count
+        && h.url == key
         && h.pages.iter().all(|p| dir.join(p).is_file())
     {
         for p in &h.pages {
@@ -131,10 +221,15 @@ pub fn fetch_layer(
     let mut offset = 0u64;
     let mut pages = Vec::new();
     loop {
-        let url = format!(
-            "{layer_url}/query?where=1%3D1&outFields=*&outSR={EPSG_UTM15N}&f=geojson\
-             &orderByFields={oid}&resultOffset={offset}&resultRecordCount={PAGE}"
+        let mut url = format!(
+            "{layer_url}/query?{}&outFields={}&outSR={EPSG_UTM15N}&f=geojson\
+             &orderByFields={oid}&resultOffset={offset}&resultRecordCount={PAGE}",
+            q.filter(),
+            encode(&q.out_fields)
         );
+        if let Some(m) = q.max_offset {
+            url.push_str(&format!("&maxAllowableOffset={m}"));
+        }
         let body = http.get_bytes(&url)?;
         let v: serde_json::Value =
             serde_json::from_slice(&body).with_context(|| format!("page at {offset}"))?;
@@ -161,7 +256,7 @@ pub fn fetch_layer(
     util::write_atomic(
         &record_path,
         &serde_json::to_vec_pretty(&LayerRecord {
-            url: layer_url.into(),
+            url: key,
             count,
             pages,
         })?,

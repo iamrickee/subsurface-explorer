@@ -5,7 +5,9 @@ The app builds a geologic cross-section on the fly from tens of thousands of wat
 drilling logs. It shows the glacial sediments, the bedrock formations and the buried valleys
 cut into them, and how confident the model is at each depth.
 
-> **Status: early development.** Done so far:
+![Opening Dakota County in the browser, drawing a section and reading it](docs/demo.gif)
+
+> **Status: all seven milestones are done** for the two pilot counties. Done so far:
 >
 > - **M0:** the data pipeline.
 > - **M1:** compact county packages.
@@ -19,13 +21,17 @@ cut into them, and how confident the model is at each depth.
 >   with pinch-outs and buried-valley erosion), the chance of sand and gravel in the glacial
 >   drift, and optionally a bedrock surface that honours wells that stopped in sediment. All
 >   of it is validated on held-out wells, with calibrated uncertainty.
->
 > - **M6:** the web version. The same Rust app runs in the browser on WebGPU, with a WebGL2
 >   fallback, from static files. See [docs/WEB.md](docs/WEB.md).
 >
-> Polish comes next. See the [roadmap](#roadmap).
+> - **M7:** polish. Rivers, lakes and roads on the map; a well inspector that sets each log
+>   beside the model at that spot; shareable links that restore the whole view; a "Data and
+>   model" panel with every source, its terms and each model's held-out scores; and figures
+>   for the [validation report](docs/VALIDATION.md).
+>
+> More counties are next. See the [roadmap](#roadmap).
 
-## What it will do
+## What it does
 
 - **Pick a county, draw a line, get a section.** Bedrock surfaces are interpolated from well
   logs (inverse-distance weighting and kriging). Glacial sediments are modelled as the probability
@@ -53,7 +59,7 @@ crates/
 ├── ingest/     Downloads source data with provenance and builds the packages.
 ├── engine/     Interpolation (IDW, kriging), thickness-based surfaces, blocked cross-validation.
 ├── render/     wgpu map renderer: streamed terrain tiles, in-shader hillshade and contours.
-└── app/        The egui desktop app: state view, county view.
+└── app/        The egui app (desktop and browser): map, sections, well inspector.
 ```
 
 Highlights of `ingest` so far:
@@ -118,6 +124,15 @@ Highlights of `render` and `app`:
   for the whole view (the finest whose cells are at least a pixel) and decodes tiles on
   background threads. Until a sharper tile arrives, its loaded parent is drawn in its place, so
   panning and zooming never show holes.
+- **Well inspector.** Click a well on the map or in a section to see its log beside the
+  modelled column at the same spot: the bedrock depth logged against the model's estimate and
+  95% range, which formations agree, and the full interval table. It says plainly when the well
+  was one the model was fitted to.
+- **Shareable views.** The address bar tracks the open county, the section line, its settings
+  and the inspected well, so a copied link (or the **Copy link** button) reopens the same view.
+- **Rivers, lakes and roads** from the National Hydrography Dataset and TIGER/Line, drawn as
+  anti-aliased lines a constant number of pixels wide, simplified for the state view and kept
+  at full detail in each county.
 - **Hillshade and contours computed per pixel** in a WGSL shader from the raw heights, so they
   stay sharp at any zoom. Tiles carry a one-cell border from their neighbours, so shading is
   seamless across tile edges. An offscreen GPU test renders a synthetic ridge and checks the
@@ -153,6 +168,10 @@ cargo run --release -p ingest -- build
 # Only the statewide base map the app's state view draws (data/processed/state)
 cargo run --release -p ingest -- build --state
 
+# Rivers, lakes and roads for the state and county packages
+cargo run --release -p ingest -- fetch statewide --only basemap
+cargo run --release -p ingest -- basemap
+
 # Fit the modelled surfaces and bake them into the packages (needs only the packages)
 cargo run --release -p ingest -- bake
 
@@ -173,6 +192,7 @@ cargo run --release -p app
 cargo run --release -p app -- --county Dakota      # open a county straight away
 cargo run --release -p app -- --county Dakota --section 480000,4966000,516000,4936000 --export section.svg
 cargo run --release -p app -- --bench --fullscreen # frame-time benchmark, then exit
+cargo run --release -p app -- --county Dakota --well 408180   # open the well inspector
 ```
 
 In the browser (needs Trunk: `cargo install trunk`):
@@ -182,14 +202,19 @@ cargo run --release -p ingest -- publish   # data for the site, into web/data
 trunk serve                                 # http://127.0.0.1:8765 (or `trunk build --release` for dist/)
 ```
 
+Links carry the view: for example
+`?county=Dakota&line=480000,4966000;516000,4936000&ve=20&well=408180`. See
+[docs/WEB.md](docs/WEB.md#shareable-links).
+
 Drag to pan, scroll to zoom, double-click to zoom in, click a blue-outlined county to open it,
 and press Escape to go back to the state. The Display menu has the hillshade, contour and well
-settings.
+settings, and toggles for rivers, lakes and roads.
 
 In a county, turn on **Draw section**. Then either drag on the map for a straight line, or click
 points and double-click to finish. Drag a vertex to move it (the section follows live), and
 right-click a vertex to delete it. Hover over the section for depths, the bedrock estimate and
-its uncertainty, or over a well for its log.
+its uncertainty, or over a well for its log. Click a well, on the map when zoomed in or in the section, to open
+the inspector. **Data and model** in the top bar lists every source and how well each model did.
 
 Downloaded, intermediate and built data (`data/raw/`, `data/derived/`, `data/processed/`) is
 not committed; it's all reproducible from the manifest and the mapping files.
@@ -209,8 +234,9 @@ made about it.
       probability model; "bedrock is deeper than here" wells used as constraints; validated
       against MGS atlas surfaces.
 - [x] **M6: Web version.** WebAssembly build served from static hosting.
-- [ ] **M7: Polish.** Well inspector, shareable views, rivers and roads on the base map, method
+- [x] **M7: Polish.** Well inspector, shareable views, rivers and roads on the base map, method
       and validation write-ups.
+- [ ] **Next: more counties.** Each needs its log-code mapping reviewed; then public hosting.
 
 ## Data sources
 
@@ -226,6 +252,9 @@ This project uses public data and is not affiliated with or endorsed by any of t
 - **Statewide Seamless Lidar DEM** (2nd generation) and the **1st-generation lidar DEM**,
   Minnesota IT Services / MnGeo.
 - **County boundaries**, Minnesota Geospatial Commons.
+- **Rivers and lakes**: the National Hydrography Dataset (U.S. Geological Survey), via the
+  Minnesota Pollution Control Agency's map service.
+- **Roads**: TIGER/Line, U.S. Census Bureau.
 
 The data keeps its original terms; the licence below covers only the code. Details are in
 [docs/DATA_NOTES.md](docs/DATA_NOTES.md#7-licenses-and-attribution-phase-0-task-4).

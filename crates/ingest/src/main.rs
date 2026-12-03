@@ -13,6 +13,7 @@
 
 mod arcgis;
 mod bake;
+mod basemap;
 mod build;
 mod convert;
 mod cwi;
@@ -95,6 +96,12 @@ enum Cmd {
         /// County names; default: the pilot counties.
         names: Vec<String>,
     },
+    /// Rivers, lakes and roads into the state and county packages
+    /// (needs `fetch statewide --only basemap`; works on pruned packages).
+    Basemap {
+        /// County names; default: the pilot counties.
+        names: Vec<String>,
+    },
     /// Assemble the data for the web build: what the app downloads, copied to
     /// OUT (default web/data), with download sizes in its manifest.
     Publish {
@@ -163,7 +170,7 @@ impl From<&AtlasArgs> for CountyOpts {
     }
 }
 
-const ALL_STATEWIDE: [Statewide; 9] = [
+const ALL_STATEWIDE: [Statewide; 10] = [
     Statewide::Cwi,
     Statewide::CwiDocs,
     Statewide::Boundaries,
@@ -173,6 +180,7 @@ const ALL_STATEWIDE: [Statewide; 9] = [
     Statewide::StateRasters,
     Statewide::BedrockGeology,
     Statewide::SurficialGeology,
+    Statewide::Basemap,
 ];
 
 fn main() -> Result<()> {
@@ -209,6 +217,18 @@ fn main() -> Result<()> {
                 bake::county(&cli.data, c)?;
             }
             Ok(())
+        }
+        Cmd::Basemap { names } => {
+            basemap::state(&cli.data)?;
+            let cs = if names.is_empty() {
+                counties(&sources::PILOTS.map(String::from))?
+            } else {
+                counties(&names)?
+            };
+            for c in cs {
+                basemap::county(&cli.data, c)?;
+            }
+            build::write_root_manifest(&cli.data)
         }
         Cmd::Publish { out } => publish::publish(&cli.data, &out),
         Cmd::Prune {
