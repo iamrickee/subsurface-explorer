@@ -203,10 +203,18 @@ pub struct ColumnData {
 
 /// The files of a county package the app uses (relative to the package
 /// directory), given its `meta.json`. Reference grids and the surface
-/// geology aren't loaded (yet).
+/// geology aren't loaded (yet). On the web the terrain comes as the
+/// split DEM's index (`dem/index.bin`); its chunks follow on demand.
+/// The terrain file the app reads: the whole pyramid natively, the split
+/// DEM's index on the web (`ingest publish` writes it).
+#[cfg(not(target_arch = "wasm32"))]
+const DEM_FILE: &str = "dem.bin";
+#[cfg(target_arch = "wasm32")]
+pub const DEM_FILE: &str = "dem/index.bin";
+
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn county_files(meta: &Meta) -> Vec<String> {
-    let mut v: Vec<String> = ["dem.bin", "wells.bin", "intervals.bin", "picks.bin"]
+    let mut v: Vec<String> = [DEM_FILE, "wells.bin", "intervals.bin", "picks.bin"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -251,7 +259,13 @@ pub fn parse_county(
             .grid()
             .map_err(|e| format!("{slug}/{name}: {e}"))
     };
-    let dem = Dem::decode(&file("dem.bin")?).map_err(|e| format!("{slug}/dem.bin: {e}"))?;
+    let dem_bytes = file(DEM_FILE)?;
+    let dem = if cfg!(target_arch = "wasm32") {
+        Dem::decode_index(&dem_bytes)
+    } else {
+        Dem::decode(&dem_bytes)
+    }
+    .map_err(|e| format!("{slug}/{DEM_FILE}: {e}"))?;
     let wells = Wells::decode(&file("wells.bin")?).map_err(|e| format!("{slug}/wells.bin: {e}"))?;
     let intervals = Intervals::decode(&file("intervals.bin")?)
         .map_err(|e| format!("{slug}/intervals.bin: {e}"))?;

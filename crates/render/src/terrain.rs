@@ -207,6 +207,20 @@ impl Shared {
     fn padded(&self, k: TileKey) -> Option<(TileKey, u32, u32, Vec<f32>)> {
         let l = &self.dem.levels[k.level as usize];
         let (tx, ty) = (k.tx as usize, k.ty as usize);
+        // A split DEM may not have this tile or its neighbours yet: ask for
+        // them and try again on a later frame (decoding now would leave seams).
+        let mut missing = false;
+        for ny in ty.saturating_sub(1)..=(ty + 1).min(l.tiles_y() - 1) {
+            for nx in tx.saturating_sub(1)..=(tx + 1).min(l.tiles_x() - 1) {
+                if !l.ready(nx, ny) {
+                    self.dem.request(k.level as usize, nx, ny);
+                    missing = true;
+                }
+            }
+        }
+        if missing {
+            return None;
+        }
         let centre = self.raw_tile(k)?;
         let (w, h) = (centre.nx, centre.ny);
         let (pw, ph) = (w + 2, h + 2);
@@ -342,8 +356,12 @@ impl Loader {
         }
         #[cfg(target_arch = "wasm32")]
         {
+            // Up to 4 decodes a frame; tiles still downloading are skipped cheaply.
             let mut out = Vec::new();
-            for _ in 0..4 {
+            for _ in 0..64 {
+                if out.len() >= 4 {
+                    break;
+                }
                 let Some(k) = self.shared.next(false) else {
                     break;
                 };
@@ -736,6 +754,43 @@ mod tests {
         assert!((at(10, 0) - expect(265, 0)).abs() < 0.01);
         // NoData becomes the sentinel.
         assert_eq!(at(1, 1), NODATA);
+    }
+
+    #[test]
+    fn split_dem_shows_the_parent_until_its_chunk_arrives() {
+        let full = dem();
+        let (index, chunks) = full.split(0);
+        let lazy = Arc::new(Dem::decode_index(&index).unwrap());
+        let mut t = TerrainLayer::new(0, lazy.clone(), [500_000.0, 5_000_000.0, 0.0], 16);
+        // Level 0 view of the south-west corner.
+        let cam = Camera {
+            center: [497_200.0, 4_998_700.0],
+            mpp: 5.0,
+        };
+        let mut drew_parent = false;
+        for _ in 0..500 {
+            let (mut up, mut inst) = (Vec::new(), Vec::new());
+            t.frame(&cam, [100.0, 100.0], 1.0, 64, &mut up, &mut inst);
+            drew_parent |= t.stats.fallbacks > 0;
+            // Serve whatever the layer asked for, as the web app does.
+            for k in lazy.take_requests() {
+                let b = &chunks.iter().find(|c| c.0 == k).unwrap().1;
+                lazy.add_chunk(k, b).unwrap();
+            }
+            if t.stats.level == 0
+                && t.stats.loading == 0
+                && t.stats.fallbacks == 0
+                && t.stats.tiles > 0
+            {
+                assert!(
+                    drew_parent,
+                    "a coarser tile stood in while level 0 downloaded"
+                );
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("never settled at level 0: {:?}", t.stats);
     }
 
     /// Run frames until the layer stops loading; returns the last frame's instances.

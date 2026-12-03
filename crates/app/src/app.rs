@@ -494,6 +494,16 @@ impl eframe::App for App {
         let (now, dt) = ctx.input(|i| (i.time, i.unstable_dt));
         self.perf.push(dt, frame.info().cpu_usage);
         self.poll_pending();
+        // Download the terrain chunks last frame's drawing and sampling asked for.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(o) = &self.open {
+            crate::web::fetch_dem_chunks(
+                &self.state.base,
+                &self.state.counties[o.idx].slug,
+                &o.data.dem,
+                &ctx,
+            );
+        }
 
         if self.bench.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.section.drawing {

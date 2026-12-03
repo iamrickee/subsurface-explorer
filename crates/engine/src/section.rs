@@ -16,6 +16,8 @@ use std::sync::Arc;
 /// keeping the most recent ones.
 pub struct DemSampler {
     dem: Arc<Dem>,
+    /// Set when an answer came from a coarser level (split DEM still downloading).
+    missed: bool,
     cache: HashMap<(usize, usize, usize), (Arc<Grid>, u64)>,
     tick: u64,
     capacity: usize,
@@ -26,6 +28,7 @@ impl DemSampler {
         Self {
             dem,
             cache: HashMap::new(),
+            missed: false,
             tick: 0,
             capacity: 96,
         }
@@ -37,6 +40,17 @@ impl DemSampler {
 
     pub fn cell(&self, level: usize) -> f64 {
         self.dem.levels[level].cell
+    }
+
+    /// Whether any height since the last call came from a coarser level
+    /// because the right tiles were still downloading; clears the flag.
+    pub fn take_missed(&mut self) -> bool {
+        std::mem::take(&mut self.missed)
+    }
+
+    /// Changes whenever more of a split DEM has arrived (see `Dem::generation`).
+    pub fn generation(&self) -> u64 {
+        self.dem.generation()
     }
 
     fn cell_value(&mut self, level: usize, i: usize, j: usize) -> f32 {
@@ -69,6 +83,29 @@ impl DemSampler {
         let v = (p[1] - l.y0) / cell - 0.5;
         let (fu, fv) = (u.floor(), v.floor());
         let (a, b) = ((u - fu) as f32, (v - fv) as f32);
+        // A split DEM may still be downloading these tiles: ask for them and
+        // answer from the next coarser level meanwhile.
+        if u >= -0.5 && v >= -0.5 && u <= nx as f64 - 0.5 && v <= ny as f64 - 0.5 {
+            let i0 = (fu.max(0.0) as usize).min(nx - 1) / DEM_TILE;
+            let j0 = (fv.max(0.0) as usize).min(ny - 1) / DEM_TILE;
+            let i1 = ((fu + 1.0).max(0.0) as usize).min(nx - 1) / DEM_TILE;
+            let j1 = ((fv + 1.0).max(0.0) as usize).min(ny - 1) / DEM_TILE;
+            let mut missing = false;
+            for (ti, tj) in [(i0, j0), (i1, j0), (i0, j1), (i1, j1)] {
+                if !l.ready(ti, tj) {
+                    self.dem.request(level, ti, tj);
+                    missing = true;
+                }
+            }
+            if missing {
+                self.missed = true;
+                return if level + 1 < self.dem.levels.len() {
+                    self.height(level + 1, p)
+                } else {
+                    f32::NAN
+                };
+            }
+        }
         let mut q = [0.0f32; 4];
         for (k, (di, dj)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
             let i = (fu as i64 + di).clamp(0, nx as i64 - 1) as usize;
@@ -324,6 +361,29 @@ mod tests {
         let mut levels = vec![g];
         levels.push(levels[0].downsample2());
         Arc::new(Dem::from_grids(&levels, 0.001))
+    }
+
+    #[test]
+    fn split_dem_falls_back_to_coarser_level_until_chunks_arrive() {
+        let full = dem();
+        let (index, chunks) = full.split(0);
+        let lazy = Arc::new(Dem::decode_index(&index).unwrap());
+        let mut ds = DemSampler::new(lazy.clone());
+        let p = [1234.0, 567.0];
+        let exact = DemSampler::new(full).height(0, p);
+        // Level 0 is not here yet: the answer comes from level 1 and asks for the chunk.
+        let coarse = ds.height(0, p);
+        assert!((coarse - exact).abs() < 0.1, "{coarse} vs {exact}");
+        assert!(ds.take_missed());
+        assert!(!ds.take_missed(), "the flag clears");
+        let want = lazy.take_requests();
+        assert_eq!(want.len(), 1);
+        let gen0 = ds.generation();
+        let bytes = &chunks.iter().find(|c| c.0 == want[0]).unwrap().1;
+        lazy.add_chunk(want[0], bytes).unwrap();
+        assert!(ds.generation() > gen0);
+        assert_eq!(ds.height(0, p), exact);
+        assert!(!ds.take_missed());
     }
 
     #[test]

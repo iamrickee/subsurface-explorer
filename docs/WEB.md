@@ -23,7 +23,7 @@ host shrinks the WASM by 60–70%; the data files are already compressed.
 | | Desktop | Web |
 |---|---|---|
 | Data | read from `data/processed` | fetched from `data/` beside the page, files in parallel |
-| Terrain tiles | decoded on up to 4 threads | decoded on the main thread, 4 per frame |
+| Terrain tiles | whole pyramid read from disk; decoded on up to 4 threads | coarse levels on opening, finer ones fetched in chunks as needed (below); decoded on the main thread, 4 per frame |
 | Sand-and-gravel shading | 220 × 140 grid on a background thread | 120 × 80 grid on the main thread, once the line stops moving |
 | Kriging and baking | rayon, in parallel | not needed: the app only samples baked grids |
 | Exports | written to `exports/` | offered as downloads |
@@ -96,26 +96,42 @@ runs use real time.
 
 | Download | Size | Budget |
 |---|---|---|
-| App: WASM | 7.27 MB raw; 2.87 MB gzip; 2.07 MB Brotli | 3 MB compressed |
+| App: WASM | 7.31 MB raw; 2.89 MB gzip | 3 MB compressed |
 | App: JS glue | 156 KB raw; 23 KB gzip | |
 | State view: manifest, 250 m terrain, 87 county outlines, rivers, lakes and roads | 6.9 MB | 8 MB |
-| Dakota County package: terrain 42.2 MB; wells, logs and model surfaces 7.4 MB; rivers, lakes and roads 0.3 MB | 50.0 MB | 100 MB |
-| Otter Tail County package: terrain 90.3 MB; wells, logs and model surfaces 3.8 MB; rivers, lakes and roads 0.7 MB | 94.9 MB | 100 MB |
-| The other 47 county packages | 20–95 MB, except St. Louis 295 MB, Cass 153 MB and Lake 110 MB | 100 MB |
+| Opening a county: coarse terrain (the levels up to 4 MB), wells, logs, model surfaces, rivers, lakes and roads | 2.7–19.7 MB (Dakota 11.0, Otter Tail 6.4, St. Louis 19.7) | 25 MB |
+| Terrain detail, fetched as the view needs it | 19–275 MB per county in all, in chunks of about 3 MB (at most 5.8 MB) | |
 
-`ingest publish` checks the data rows against these budgets on every publish. Three packages are over the county budget at present. Their lidar terrain must be loaded by level, or trimmed on the web, before the site goes public (DATA_NOTES §13). For a visitor on a
+`ingest publish` checks the data rows against these budgets on every publish. For a visitor on a
 50 Mbit/s connection:
 
 - **First map:** about 1.6 s (2.9 MB of compressed WASM plus 6.9 MB of state data).
-- **Dakota:** about 8 s more.
-- **Otter Tail:** about 15 s more.
+- **Opening a county:** about 2 s for Dakota, 3 s for St. Louis. Sharper terrain follows, about
+  half a second per chunk, as you zoom in or draw a section.
 
-A county's terrain is most of its package, and it all downloads before the county opens. The
-progress bar counts files. That's acceptable on broadband, but it's the obvious next
-improvement:
+### Terrain on demand
 
-- write an offset index for `dem.bin`;
-- fetch tiles with HTTP range requests as the view needs them, as the desktop decoder already
-  does from memory.
+`ingest publish` splits each county's terrain pyramid (`dem.bin`, which the desktop app reads
+whole) into:
+- `dem/index.bin`: every level's header, plus the tiles of the coarsest levels, as many as
+  fit in 4 MB;
+- `dem/<level>_<cx>_<cy>.bin`: the finer levels, in chunks of 8 × 8 tiles (2,048 × 2,048
+  cells, 20 km square at 10 m).
 
-The first county view would then need a few megabytes, not 50–94.
+The app downloads the index when the county opens. When the map, a section or the 3D view
+needs a tile that isn't there yet, it asks for its chunk:
+- **The map** shows the tile's nearest loaded ancestor meanwhile, as it already did while
+  decoding.
+- **Sections and the 3D block** sample the next coarser loaded level, then redraw when the
+  chunk arrives.
+
+Each chunk is tried twice. A chunk that still fails stays coarse until a reload, with a console
+warning.
+
+Chunks are plain files, so any static host works: no HTTP range requests needed. Tested in
+headless Chrome:
+- St. Louis opens as 20 MB (295 MB before).
+- Zooming to 3 m/px fetched 12 chunks and drew 10 m terrain identical to the desktop
+  rendering.
+- A 57 km section fetched the 8 chunks along its line.
+- The 3D view rebuilt itself once its 3 chunks arrived.

@@ -44,6 +44,8 @@ pub enum Ground {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Key {
     computes: u64,
+    /// Split-DEM generation, while the last build used coarser terrain.
+    dem_gen: u64,
     textured: bool,
     ve: f32,
     flip: bool,
@@ -77,6 +79,10 @@ pub struct View3d {
     pub flip: bool,
     built: Option<Built>,
     generation: u64,
+    /// The last build used coarser terrain while tiles downloaded (web).
+    partial: bool,
+    /// A PNG export is capturing this frame: leave out the control hints.
+    pub exporting: bool,
     /// Time to build the last scene, ms.
     pub build_ms: f64,
 }
@@ -90,6 +96,8 @@ impl Default for View3d {
             show_wells: true,
             flip: false,
             built: None,
+            partial: false,
+            exporting: false,
             generation: 0,
             build_ms: 0.0,
         }
@@ -653,8 +661,13 @@ impl View3d {
         ve: f32,
         constrained: bool,
     ) -> egui::Response {
+        let dem_gen = match &self.built {
+            Some(b) if !self.partial => b.key.dem_gen,
+            _ => dem.generation(),
+        };
         let key = Key {
             computes,
+            dem_gen,
             textured: tex.is_some(),
             ve,
             flip: self.flip,
@@ -665,7 +678,9 @@ impl View3d {
             self.generation += 1;
             let old_ve = self.built.as_ref().map(|b| b.key.ve);
             let flipped = self.built.as_ref().is_some_and(|b| b.key.flip != key.flip);
+            dem.take_missed();
             let b = build(key, self.generation, sec, line, c, dem, tex);
+            self.partial = dem.take_missed();
             // Keep the camera when only the line moved; re-aim it when the
             // vertical scale changed, and turn it round when the side did.
             if let (Some(cam), Some(v)) = (&mut self.cam, old_ve)
@@ -810,12 +825,20 @@ impl View3d {
             rect.left_top() + Vec2::new(10.0, 8.0),
             Align2::LEFT_TOP,
         );
-        let mut help = String::from(
-            "Drag to turn · right-drag or Shift-drag to pan · scroll to zoom · double-click to reset",
-        );
-        if self.show_bedrock {
-            help.push_str("\nBedrock surface coloured by the formation it cuts; paler where the model is less sure than at its best (wider 95% band)");
+        // Exported images keep the caveat and the colour key, not the controls.
+        let mut lines = Vec::new();
+        if !self.exporting {
+            lines.push(
+                "Drag to turn · right-drag or Shift-drag to pan · scroll to zoom · double-click to reset",
+            );
         }
+        if self.show_bedrock {
+            lines.push("Bedrock surface coloured by the formation it cuts; paler where the model is less sure than at its best (wider 95% band)");
+        }
+        if lines.is_empty() {
+            return;
+        }
+        let help = lines.join("\n");
         label(
             help,
             11.0,
