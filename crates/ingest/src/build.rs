@@ -1167,6 +1167,7 @@ pub fn build(data: &Path, c: County) -> Result<()> {
         references,
         reference_checks,
         notes,
+        surfaces: vec![],
     };
     util::write_atomic(&p.out.join("meta.json"), &serde_json::to_vec_pretty(&meta)?)?;
     report(&meta);

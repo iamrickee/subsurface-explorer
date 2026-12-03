@@ -1,0 +1,1359 @@
+//! The cross-section tool: drawing and editing the line on the map, and the
+//! section panel (sediment, bedrock with its 95 % band, projected wells,
+//! distance to the nearest well, hover readout, SVG/PNG export).
+//!
+//! The section is built as a small scene of primitives (filled strips,
+//! polylines, rectangles, text) in panel coordinates; the same scene is
+//! painted with egui and written out as SVG.
+
+use crate::data::CountyData;
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use engine::section::{self, DemSampler, Section, Sources};
+use geo_core::package::Material;
+use render::Camera;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// Pixels within which a vertex can be grabbed.
+const GRAB_PX: f32 = 9.0;
+
+/// A PNG export waiting for its screenshot: (image slot, plot rect, path).
+type PendingPng = (Arc<Mutex<Option<Arc<egui::ColorImage>>>>, Rect, String);
+
+pub struct SectionTool {
+    /// Waiting for clicks (polyline) or a drag (straight line) on the map.
+    pub drawing: bool,
+    /// Vertices, absolute coordinates.
+    pub line: Vec<[f64; 2]>,
+    drag_vertex: Option<usize>,
+    drag_new: bool,
+    pub buffer_m: f64,
+    pub ve_auto: bool,
+    pub ve: f32,
+    dirty: bool,
+    pub section: Option<Section>,
+    /// Time to sample the last section, ms.
+    pub compute_ms: f64,
+    /// Sections computed so far (lets the benchmark see each new one).
+    pub computes: u64,
+    sampler: Option<DemSampler>,
+    hover_s: Option<f64>,
+    message: Option<String>,
+    shot: Option<PendingPng>,
+    plot_rect: Option<Rect>,
+    /// The vertical exaggeration last drawn (auto or manual).
+    pub ve_used: f32,
+}
+
+impl Default for SectionTool {
+    fn default() -> Self {
+        Self {
+            drawing: false,
+            line: Vec::new(),
+            drag_vertex: None,
+            drag_new: false,
+            buffer_m: 300.0,
+            ve_auto: true,
+            ve: 20.0,
+            dirty: false,
+            section: None,
+            compute_ms: 0.0,
+            computes: 0,
+            sampler: None,
+            hover_s: None,
+            message: None,
+            shot: None,
+            plot_rect: None,
+            ve_used: 1.0,
+        }
+    }
+}
+
+fn material_colour(m: Option<Material>) -> Color32 {
+    match m {
+        Some(Material::Coarse) => Color32::from_rgb(232, 196, 72),
+        Some(Material::Fine) => Color32::from_rgb(120, 146, 116),
+        Some(Material::Organic) => Color32::from_rgb(88, 66, 46),
+        Some(Material::Fill) => Color32::from_rgb(176, 120, 176),
+        Some(Material::Sediment) => Color32::from_rgb(196, 176, 146),
+        Some(Material::Bedrock) => Color32::from_rgb(178, 92, 82),
+        Some(Material::None) | None => Color32::from_rgb(200, 200, 200),
+    }
+}
+
+const SEDIMENT: Color32 = Color32::from_rgb(236, 224, 196);
+const BEDROCK: Color32 = Color32::from_rgb(214, 178, 166);
+const GROUND: Color32 = Color32::from_rgb(70, 52, 34);
+const BEDROCK_LINE: Color32 = Color32::from_rgb(130, 50, 42);
+
+impl SectionTool {
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn has_line(&self) -> bool {
+        self.line.len() >= 2
+    }
+
+    pub fn clear(&mut self) {
+        self.line.clear();
+        self.section = None;
+        self.drawing = false;
+        self.hover_s = None;
+    }
+
+    /// New county: drop the line and the terrain sampler.
+    pub fn reset(&mut self) {
+        self.clear();
+        self.sampler = None;
+    }
+
+    pub fn set_line(&mut self, line: Vec<[f64; 2]>) {
+        self.line = line;
+        self.dirty = true;
+    }
+
+    // ------------------------------------------------------------ map side
+
+    /// Handle pointer input on the map. Returns true if it used the drag or
+    /// click (so the map shouldn't pan or zoom).
+    pub fn map_input(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        cam: &Camera,
+        centre: Pos2,
+    ) -> bool {
+        let world = |p: Pos2| cam.world_at([p.x - centre.x, p.y - centre.y]);
+        let screen = |w: [f64; 2]| {
+            let s = cam.screen_of(w);
+            Pos2::new(centre.x + s[0], centre.y + s[1])
+        };
+        let hit = |line: &[[f64; 2]], p: Pos2| {
+            line.iter()
+                .enumerate()
+                .map(|(i, &v)| (i, screen(v).distance(p)))
+                .filter(|e| e.1 <= GRAB_PX)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|e| e.0)
+        };
+        let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
+        let mut used = false;
+
+        if resp.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+        {
+            if let Some(i) = hit(&self.line, origin) {
+                self.drag_vertex = Some(i);
+                used = true;
+            } else if self.drawing {
+                self.line = vec![world(origin), world(origin)];
+                self.drag_new = true;
+                used = true;
+            }
+        }
+        if resp.dragged()
+            && let Some(p) = pointer
+        {
+            if let Some(i) = self.drag_vertex {
+                if i < self.line.len() {
+                    self.line[i] = world(p);
+                    self.dirty = true;
+                }
+                used = true;
+            } else if self.drag_new {
+                if let Some(last) = self.line.last_mut() {
+                    *last = world(p);
+                }
+                self.dirty = true;
+                used = true;
+            }
+        }
+        if resp.drag_stopped() {
+            if self.drag_new {
+                self.drag_new = false;
+                self.drawing = false;
+                used = true;
+            }
+            if self.drag_vertex.take().is_some() {
+                used = true;
+            }
+        }
+        if self.drawing && resp.double_clicked() {
+            // The double-click's second click added a duplicate vertex.
+            if self.line.len() >= 2 {
+                let n = self.line.len();
+                if screen(self.line[n - 1]).distance(screen(self.line[n - 2])) < 4.0 {
+                    self.line.pop();
+                }
+            }
+            self.drawing = false;
+            self.dirty = true;
+            return true;
+        }
+        if self.drawing
+            && resp.clicked()
+            && let Some(p) = pointer
+        {
+            self.line.push(world(p));
+            self.dirty = true;
+            used = true;
+        }
+        // Right-click a vertex to delete it.
+        if resp.secondary_clicked()
+            && let Some(p) = pointer
+            && let Some(i) = hit(&self.line, p)
+        {
+            self.line.remove(i);
+            if self.line.len() < 2 {
+                self.section = None;
+            }
+            self.dirty = true;
+            used = true;
+        }
+        used || self.drag_vertex.is_some() || self.drag_new
+    }
+
+    /// Is the pointer over a vertex (for the cursor)?
+    pub fn over_vertex(&self, cam: &Camera, centre: Pos2, p: Pos2) -> bool {
+        self.line.iter().any(|&v| {
+            let s = cam.screen_of(v);
+            Pos2::new(centre.x + s[0], centre.y + s[1]).distance(p) <= GRAB_PX
+        })
+    }
+
+    /// Recompute the section if the line changed.
+    pub fn update(&mut self, c: &CountyData) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        if self.line.len() < 2 {
+            self.section = None;
+            return;
+        }
+        let o = c.meta.origin;
+        let line: Vec<[f64; 2]> = self
+            .line
+            .iter()
+            .map(|p| [p[0] - o[0], p[1] - o[1]])
+            .collect();
+        let sampler = self
+            .sampler
+            .get_or_insert_with(|| DemSampler::new(c.dem.clone()));
+        let t = Instant::now();
+        let sec = section::sample(
+            &line,
+            self.buffer_m,
+            Sources {
+                dem: sampler,
+                bedrock: c.bedrock.as_ref().map(|(m, s)| (m, s)),
+                fitted_wells: Some(&c.bedrock_wells),
+                wells: &c.logged_xy,
+            },
+        );
+        self.compute_ms = t.elapsed().as_secs_f64() * 1000.0;
+        self.computes += 1;
+        self.section = Some(sec);
+    }
+
+    pub fn draw_map(
+        &self,
+        painter: &egui::Painter,
+        cam: &Camera,
+        centre: Pos2,
+        c: &CountyData,
+        pointer: Option<Pos2>,
+    ) {
+        let screen = |w: [f64; 2]| {
+            let s = cam.screen_of(w);
+            Pos2::new(centre.x + s[0], centre.y + s[1])
+        };
+        let o = c.meta.origin;
+        // Buffer corridor.
+        let b = self.buffer_m;
+        for w in self.line.windows(2) {
+            let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+            let l = dx.hypot(dy);
+            if l <= 0.0 {
+                continue;
+            }
+            let (nx, ny) = (-dy / l * b, dx / l * b);
+            let pts = vec![
+                screen([w[0][0] + nx, w[0][1] + ny]),
+                screen([w[1][0] + nx, w[1][1] + ny]),
+                screen([w[1][0] - nx, w[1][1] - ny]),
+                screen([w[0][0] - nx, w[0][1] - ny]),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                pts,
+                Color32::from_white_alpha(46),
+                Stroke::NONE,
+            ));
+        }
+        // Wells projected onto the section.
+        if let Some(sec) = &self.section {
+            for w in &sec.wells {
+                let p = c.logged_xy[w.well];
+                painter.circle_filled(
+                    screen([p[0] + o[0], p[1] + o[1]]),
+                    2.5,
+                    Color32::from_rgb(30, 30, 40),
+                );
+            }
+        }
+        let pts: Vec<Pos2> = self.line.iter().map(|&v| screen(v)).collect();
+        if pts.len() >= 2 {
+            painter.add(egui::Shape::line(
+                pts.clone(),
+                Stroke::new(4.0, Color32::from_rgb(25, 25, 30)),
+            ));
+            painter.add(egui::Shape::line(
+                pts.clone(),
+                Stroke::new(2.0, Color32::WHITE),
+            ));
+        }
+        if self.drawing
+            && let (Some(&last), Some(p)) = (pts.last(), pointer)
+            && !self.drag_new
+        {
+            painter.add(egui::Shape::dashed_line(
+                &[last, p],
+                Stroke::new(1.5, Color32::from_rgb(25, 25, 30)),
+                6.0,
+                4.0,
+            ));
+        }
+        for (i, p) in pts.iter().enumerate() {
+            let fill = if i == 0 {
+                Color32::from_rgb(40, 110, 200)
+            } else {
+                Color32::WHITE
+            };
+            painter.circle(
+                *p,
+                5.0,
+                fill,
+                Stroke::new(1.5, Color32::from_rgb(25, 25, 30)),
+            );
+        }
+        if let Some(sec) = &self.section
+            && let Some(s) = self.hover_s
+        {
+            let k = station_at(sec, s);
+            let st = sec.stations[k];
+            painter.circle(
+                screen([st.p[0] + o[0], st.p[1] + o[1]]),
+                6.0,
+                Color32::from_rgb(220, 40, 40),
+                Stroke::new(1.5, Color32::WHITE),
+            );
+        }
+    }
+
+    // ------------------------------------------------------------ the panel
+
+    pub fn panel(&mut self, ui: &mut egui::Ui, c: &CountyData, county: &str) {
+        self.poll_png(ui.ctx());
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Cross-section");
+            if let Some(sec) = &self.section {
+                ui.label(format!(
+                    "{:.1} km · {} wells within {:.0} m · sampled in {:.1} ms",
+                    sec.length / 1000.0,
+                    sec.wells.len(),
+                    self.buffer_m,
+                    self.compute_ms
+                ));
+            }
+            ui.separator();
+            ui.label("Wells within");
+            if ui
+                .add(
+                    egui::Slider::new(&mut self.buffer_m, 50.0..=2000.0)
+                        .logarithmic(true)
+                        .suffix(" m"),
+                )
+                .changed()
+            {
+                self.dirty = true;
+            }
+            ui.separator();
+            ui.checkbox(&mut self.ve_auto, "Fit height");
+            ui.add_enabled(
+                !self.ve_auto,
+                egui::Slider::new(&mut self.ve, 1.0..=200.0)
+                    .logarithmic(true)
+                    .text("× vertical"),
+            );
+            ui.separator();
+            let can_export = self.section.is_some();
+            if ui
+                .add_enabled(can_export, egui::Button::new("Export SVG"))
+                .clicked()
+            {
+                self.message = Some(self.export_svg(c, county));
+            }
+            if ui
+                .add_enabled(can_export, egui::Button::new("Export PNG"))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.request_png(&ctx, export_path(county, "png"));
+            }
+            if ui.button("Clear").clicked() {
+                self.clear();
+            }
+            if let Some(m) = &self.message {
+                ui.small(m);
+            }
+        });
+        let Some(sec) = self.section.clone() else {
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                ui.label(if self.drawing {
+                    "Drag on the map for a straight line, or click points and double-click to finish."
+                } else {
+                    "Turn on \"Draw section\" and draw a line on the map."
+                });
+            });
+            return;
+        };
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        self.plot_rect = Some(rect);
+        let layout = Layout::new(
+            &sec,
+            c,
+            rect.size(),
+            if self.ve_auto { None } else { Some(self.ve) },
+        );
+        self.ve_used = layout.ve;
+        let scene = build_scene(&sec, c, &layout, county);
+        let painter = ui.painter_at(rect);
+        paint(&painter, rect.min, &scene);
+
+        // Hover readout and map marker.
+        self.hover_s = None;
+        if let Some(p) = resp.hover_pos() {
+            let local = p - rect.min;
+            if local.x >= layout.left && local.x <= layout.left + layout.w {
+                let s = layout.s_of(local.x);
+                self.hover_s = Some(s);
+                let st = sec.stations[station_at(&sec, s)];
+                let z = layout.z_of(local.y);
+                painter.line_segment(
+                    [
+                        Pos2::new(p.x, rect.top() + layout.top),
+                        Pos2::new(p.x, rect.top() + layout.top + layout.h),
+                    ],
+                    Stroke::new(1.0, Color32::from_black_alpha(90)),
+                );
+                let well = hit_well(&sec, c, &layout, local);
+                resp.on_hover_ui_at_pointer(|ui| match well {
+                    Some(w) => well_tooltip(ui, c, &sec.wells[w]),
+                    None => point_tooltip(ui, &st, z),
+                });
+            }
+        }
+    }
+
+    fn export_svg(&self, c: &CountyData, county: &str) -> String {
+        let path = export_path(county, "svg");
+        match self.write_svg(c, county, &path) {
+            Ok(()) => format!("Saved {path}"),
+            Err(e) => format!("Couldn't save {path}: {e}"),
+        }
+    }
+
+    /// Write the section as SVG (1400 × 520) to `path`.
+    pub fn write_svg(&self, c: &CountyData, county: &str, path: &str) -> Result<(), String> {
+        let Some(sec) = &self.section else {
+            return Err("no section to export".into());
+        };
+        let size = Vec2::new(1400.0, 520.0);
+        let layout = Layout::new(
+            sec,
+            c,
+            size,
+            if self.ve_auto { None } else { Some(self.ve) },
+        );
+        let scene = build_scene(sec, c, &layout, county);
+        let svg = to_svg(&scene, size);
+        write_export(path, svg.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    /// Grab the plot as PNG on the next frame (needs the panel drawn once).
+    pub fn request_png(&mut self, ctx: &egui::Context, path: String) -> bool {
+        let Some(r) = self.plot_rect else {
+            return false;
+        };
+        let slot = Arc::new(Mutex::new(None));
+        let s2 = slot.clone();
+        let ctx2 = ctx.clone();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+            egui::ScreenshotCallback::new(move |img| {
+                *s2.lock().unwrap() = Some(img);
+                ctx2.request_repaint();
+            }),
+        ));
+        self.shot = Some((slot, r, path));
+        true
+    }
+
+    /// The last export's status line, if any.
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    pub fn png_pending(&self) -> bool {
+        self.shot.is_some()
+    }
+
+    fn poll_png(&mut self, ctx: &egui::Context) {
+        let Some((slot, rect, path)) = &self.shot else {
+            return;
+        };
+        let Some(img) = slot.lock().unwrap().take() else {
+            return;
+        };
+        let ppp = ctx.pixels_per_point();
+        let (x0, y0) = ((rect.left() * ppp) as usize, (rect.top() * ppp) as usize);
+        let (w, h) = (
+            (rect.width() * ppp) as usize,
+            (rect.height() * ppp) as usize,
+        );
+        let w = w.min(img.size[0].saturating_sub(x0));
+        let h = h.min(img.size[1].saturating_sub(y0));
+        let mut pixels = Vec::with_capacity(w * h);
+        for j in 0..h {
+            let row = (y0 + j) * img.size[0];
+            pixels.extend_from_slice(&img.pixels[row + x0..row + x0 + w]);
+        }
+        let crop = egui::ColorImage::new([w, h], pixels);
+        let p = std::path::Path::new(path);
+        let res = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => {
+                std::fs::create_dir_all(d).map_err(|e| e.to_string())
+            }
+            _ => Ok(()),
+        }
+        .and_then(|_| crate::png::save(p, &crop));
+        self.message = Some(match res {
+            Ok(()) => format!("Saved {path}"),
+            Err(e) => format!("Couldn't save {path}: {e}"),
+        });
+        self.shot = None;
+    }
+}
+
+fn export_path(county: &str, ext: &str) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format!("exports/{}-section-{secs}.{ext}", county.replace(' ', "_"))
+}
+
+fn write_export(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = std::path::Path::new(path).parent()
+        && !d.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(path, bytes)
+}
+
+fn station_at(sec: &Section, s: f64) -> usize {
+    let n = sec.stations.len();
+    ((s / sec.length.max(1e-9)) * (n - 1) as f64)
+        .round()
+        .clamp(0.0, (n - 1) as f64) as usize
+}
+
+// ---------------------------------------------------------------- layout
+
+/// Panel-local mapping between (distance along, elevation) and pixels.
+struct Layout {
+    left: f32,
+    top: f32,
+    w: f32,
+    h: f32,
+    length: f64,
+    z_top: f64,
+    z_bot: f64,
+    ve: f32,
+}
+
+const MARGIN_L: f32 = 58.0;
+const MARGIN_R: f32 = 14.0;
+const MARGIN_T: f32 = 24.0;
+/// Below the plot: distance axis, then the nearest-well strip.
+const MARGIN_B: f32 = 52.0;
+
+impl Layout {
+    fn new(sec: &Section, c: &CountyData, size: Vec2, ve: Option<f32>) -> Self {
+        let w = (size.x - MARGIN_L - MARGIN_R).max(10.0);
+        let h = (size.y - MARGIN_T - MARGIN_B).max(10.0);
+        let (mut hi, mut lo) = (f64::MIN, f64::MAX);
+        for st in &sec.stations {
+            if st.ground.is_finite() {
+                hi = hi.max(f64::from(st.ground));
+                lo = lo.min(f64::from(st.ground));
+                if st.depth.is_finite() {
+                    lo = lo.min(f64::from(st.bedrock() - 1.96 * st.sd.max(0.0)));
+                }
+            }
+        }
+        for pw in &sec.wells {
+            let row = c.logged_row[pw.well];
+            let collar = f64::from(c.wells.collar[row]);
+            let r = c.wells.intervals(row);
+            let bot = r.clone().map(|k| c.intervals.bot[k]).fold(0.0f32, f32::max);
+            hi = hi.max(collar);
+            lo = lo.min(collar - f64::from(bot));
+        }
+        if hi < lo {
+            (hi, lo) = (1.0, 0.0);
+        }
+        let pad = ((hi - lo) * 0.06).max(2.0);
+        let (top, bot) = (hi + pad, lo - pad);
+        let hs = f64::from(w) / sec.length; // px per metre along
+        let (z_top, z_bot, ve) = match ve {
+            None => {
+                let ve = (f64::from(h) / ((top - bot) * hs)) as f32;
+                (top, bot, ve)
+            }
+            Some(ve) => {
+                let vs = f64::from(ve) * hs;
+                (top, top - f64::from(h) / vs, ve)
+            }
+        };
+        Self {
+            left: MARGIN_L,
+            top: MARGIN_T,
+            w,
+            h,
+            length: sec.length,
+            z_top,
+            z_bot,
+            ve,
+        }
+    }
+
+    fn x(&self, s: f64) -> f32 {
+        self.left + (s / self.length) as f32 * self.w
+    }
+
+    fn y(&self, z: f64) -> f32 {
+        self.top + ((self.z_top - z) / (self.z_top - self.z_bot)) as f32 * self.h
+    }
+
+    fn s_of(&self, x: f32) -> f64 {
+        f64::from((x - self.left) / self.w) * self.length
+    }
+
+    fn z_of(&self, y: f32) -> f64 {
+        self.z_top - f64::from((y - self.top) / self.h) * (self.z_top - self.z_bot)
+    }
+
+    fn clamp_y(&self, y: f32) -> f32 {
+        y.clamp(self.top, self.top + self.h)
+    }
+}
+
+// ---------------------------------------------------------------- scene
+
+enum Prim {
+    /// Filled band between two polylines over the same x positions.
+    Strip {
+        xs: Vec<f32>,
+        top: Vec<f32>,
+        bot: Vec<f32>,
+        fill: Color32,
+    },
+    Line {
+        pts: Vec<Pos2>,
+        width: f32,
+        color: Color32,
+        dash: bool,
+    },
+    Rect {
+        rect: Rect,
+        fill: Color32,
+        stroke: Option<(f32, Color32)>,
+    },
+    Text {
+        pos: Pos2,
+        text: String,
+        size: f32,
+        color: Color32,
+        anchor: Align2,
+    },
+}
+
+/// Runs of consecutive stations where `ok` holds.
+fn runs(n: usize, ok: impl Fn(usize) -> bool) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for k in 0..=n {
+        let good = k < n && ok(k);
+        match (good, start) {
+            (true, None) => start = Some(k),
+            (false, Some(s)) => {
+                if k - s >= 2 {
+                    out.push(s..k);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn build_scene(sec: &Section, c: &CountyData, l: &Layout, county: &str) -> Vec<Prim> {
+    let mut sc = Vec::new();
+    let st = &sec.stations;
+    let n = st.len();
+    let bottom = l.top + l.h;
+    // The figure is light on any theme (and matches the SVG export).
+    sc.push(Prim::Rect {
+        rect: Rect::from_min_size(
+            Pos2::ZERO,
+            Vec2::new(l.left + l.w + MARGIN_R, l.top + l.h + MARGIN_B),
+        ),
+        fill: Color32::WHITE,
+        stroke: None,
+    });
+    // Plot background.
+    sc.push(Prim::Rect {
+        rect: Rect::from_min_size(Pos2::new(l.left, l.top), Vec2::new(l.w, l.h)),
+        fill: Color32::from_rgb(248, 250, 252),
+        stroke: None,
+    });
+    let has_bedrock = st.iter().any(|s| s.depth.is_finite());
+    for r in runs(n, |k| st[k].ground.is_finite()) {
+        let xs: Vec<f32> = r.clone().map(|k| l.x(st[k].s)).collect();
+        let ground: Vec<f32> = r
+            .clone()
+            .map(|k| l.clamp_y(l.y(f64::from(st[k].ground))))
+            .collect();
+        if has_bedrock {
+            let rock: Vec<f32> = r
+                .clone()
+                .map(|k| l.clamp_y(l.y(f64::from(st[k].bedrock()))))
+                .collect();
+            sc.push(Prim::Strip {
+                xs: xs.clone(),
+                top: ground.clone(),
+                bot: rock.clone(),
+                fill: SEDIMENT,
+            });
+            sc.push(Prim::Strip {
+                xs: xs.clone(),
+                top: rock.clone(),
+                bot: vec![bottom; xs.len()],
+                fill: BEDROCK,
+            });
+            // 95 % band of the bedrock surface (never above the ground).
+            let up: Vec<f32> = r
+                .clone()
+                .map(|k| {
+                    let z = (st[k].bedrock() + 1.96 * st[k].sd).min(st[k].ground);
+                    l.clamp_y(l.y(f64::from(z)))
+                })
+                .collect();
+            let dn: Vec<f32> = r
+                .clone()
+                .map(|k| l.clamp_y(l.y(f64::from(st[k].bedrock() - 1.96 * st[k].sd))))
+                .collect();
+            sc.push(Prim::Strip {
+                xs: xs.clone(),
+                top: up.clone(),
+                bot: dn.clone(),
+                fill: Color32::from_rgba_unmultiplied(90, 40, 30, 48),
+            });
+            for v in [&up, &dn] {
+                sc.push(Prim::Line {
+                    pts: xs
+                        .iter()
+                        .zip(v.iter())
+                        .map(|(&x, &y)| Pos2::new(x, y))
+                        .collect(),
+                    width: 1.0,
+                    color: Color32::from_rgba_unmultiplied(110, 40, 30, 150),
+                    dash: true,
+                });
+            }
+            sc.push(Prim::Line {
+                pts: xs
+                    .iter()
+                    .zip(&rock)
+                    .map(|(&x, &y)| Pos2::new(x, y))
+                    .collect(),
+                width: 2.0,
+                color: BEDROCK_LINE,
+                dash: false,
+            });
+        } else {
+            sc.push(Prim::Strip {
+                xs: xs.clone(),
+                top: ground.clone(),
+                bot: vec![bottom; xs.len()],
+                fill: SEDIMENT,
+            });
+        }
+        sc.push(Prim::Line {
+            pts: xs
+                .iter()
+                .zip(&ground)
+                .map(|(&x, &y)| Pos2::new(x, y))
+                .collect(),
+            width: 2.0,
+            color: GROUND,
+            dash: false,
+        });
+    }
+
+    // Bends in the line.
+    for &s in &sec.vertex_s[1..sec.vertex_s.len() - 1] {
+        let x = l.x(s);
+        sc.push(Prim::Line {
+            pts: vec![Pos2::new(x, l.top), Pos2::new(x, bottom)],
+            width: 1.0,
+            color: Color32::from_black_alpha(70),
+            dash: true,
+        });
+    }
+
+    // Wells, farthest first so the nearest sit on top.
+    let mut wells: Vec<&section::ProjectedWell> = sec.wells.iter().collect();
+    wells.sort_by(|a, b| b.offset.abs().total_cmp(&a.offset.abs()));
+    let buffer = wells.first().map_or(1.0, |w| w.offset.abs().max(1.0));
+    for pw in wells {
+        let row = c.logged_row[pw.well];
+        let collar = f64::from(c.wells.collar[row]);
+        let x = l.x(pw.s);
+        let alpha = (255.0 * (1.0 - 0.55 * pw.offset.abs() / buffer)) as u8;
+        for k in c.wells.intervals(row) {
+            let (t, b) = (f64::from(c.intervals.top[k]), f64::from(c.intervals.bot[k]));
+            if b.is_nan() || t.is_nan() || b <= t {
+                continue;
+            }
+            let (y0, y1) = (l.clamp_y(l.y(collar - t)), l.clamp_y(l.y(collar - b)));
+            if y1 - y0 < 0.3 {
+                continue;
+            }
+            let col = material_colour(Material::from_u8(c.intervals.material[k]));
+            sc.push(Prim::Rect {
+                rect: Rect::from_min_max(Pos2::new(x - 2.5, y0), Pos2::new(x + 2.5, y1)),
+                fill: Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
+                stroke: None,
+            });
+        }
+    }
+
+    // Axes: elevation on the left, distance below.
+    let vs = l.h / (l.z_top - l.z_bot) as f32;
+    let zstep = render::camera::nice_step(f64::from(36.0 / vs));
+    let mut z = (l.z_bot / zstep).ceil() * zstep;
+    while z <= l.z_top {
+        let y = l.y(z);
+        sc.push(Prim::Line {
+            pts: vec![Pos2::new(l.left - 4.0, y), Pos2::new(l.left, y)],
+            width: 1.0,
+            color: Color32::from_gray(60),
+            dash: false,
+        });
+        sc.push(Prim::Text {
+            pos: Pos2::new(l.left - 6.0, y),
+            text: format!("{z:.0}"),
+            size: 11.0,
+            color: Color32::from_gray(40),
+            anchor: Align2::RIGHT_CENTER,
+        });
+        z += zstep;
+    }
+    sc.push(Prim::Text {
+        pos: Pos2::new(l.left - 6.0, l.top - 3.0),
+        text: "m NAVD88".into(),
+        size: 10.0,
+        color: Color32::from_gray(40),
+        anchor: Align2::RIGHT_BOTTOM,
+    });
+    let hs = l.w as f64 / l.length;
+    let sstep = render::camera::nice_step(110.0 / hs);
+    let mut s = 0.0;
+    while s <= l.length + 1e-6 {
+        let x = l.x(s);
+        sc.push(Prim::Line {
+            pts: vec![Pos2::new(x, bottom), Pos2::new(x, bottom + 4.0)],
+            width: 1.0,
+            color: Color32::from_gray(60),
+            dash: false,
+        });
+        sc.push(Prim::Text {
+            pos: Pos2::new(x, bottom + 5.0),
+            text: if sstep >= 1000.0 {
+                format!("{} km", s / 1000.0)
+            } else {
+                format!("{s:.0} m")
+            },
+            size: 11.0,
+            color: Color32::from_gray(40),
+            anchor: Align2::CENTER_TOP,
+        });
+        s += sstep;
+    }
+    sc.push(Prim::Rect {
+        rect: Rect::from_min_size(Pos2::new(l.left, l.top), Vec2::new(l.w, l.h)),
+        fill: Color32::TRANSPARENT,
+        stroke: Some((1.0, Color32::from_gray(90))),
+    });
+
+    // Distance to the nearest well the bedrock surface was fitted to.
+    let sy = bottom + 24.0;
+    for k in 0..n.saturating_sub(1) {
+        let d = st[k].nearest_well;
+        if !d.is_finite() {
+            continue;
+        }
+        sc.push(Prim::Rect {
+            rect: Rect::from_min_max(
+                Pos2::new(l.x(st[k].s), sy),
+                Pos2::new(l.x(st[k + 1].s) + 0.5, sy + 9.0),
+            ),
+            fill: distance_colour(d),
+            stroke: None,
+        });
+    }
+    sc.push(Prim::Text {
+        pos: Pos2::new(l.left - 6.0, sy + 4.5),
+        text: "nearest".into(),
+        size: 10.0,
+        color: Color32::from_gray(40),
+        anchor: Align2::RIGHT_CENTER,
+    });
+    sc.push(Prim::Text {
+        pos: Pos2::new(l.left, sy + 11.0),
+        text: "Distance to the nearest bedrock well: green under 250 m, yellow about 1 km, red over 3 km".into(),
+        size: 10.0,
+        color: Color32::from_gray(60),
+        anchor: Align2::LEFT_TOP,
+    });
+
+    // Title.
+    sc.push(Prim::Text {
+        pos: Pos2::new(l.left, 4.0),
+        text: format!(
+            "{county} County · {:.1} km · vertical exaggeration {:.0}× · bedrock: ordinary kriging, 95% band",
+            l.length / 1000.0,
+            l.ve
+        ),
+        size: 12.0,
+        color: Color32::from_gray(20),
+        anchor: Align2::LEFT_TOP,
+    });
+    sc.push(Prim::Text {
+        pos: Pos2::new(l.left + l.w, 4.0),
+        text: "Interpolated model — not a substitute for site investigation".into(),
+        size: 10.0,
+        color: Color32::from_gray(80),
+        anchor: Align2::RIGHT_TOP,
+    });
+    sc
+}
+
+fn distance_colour(d: f32) -> Color32 {
+    // green (≤250 m) → yellow (1 km) → red (≥3 km), log-scaled.
+    let t = ((d.max(250.0) / 250.0).ln() / (12.0f32).ln()).clamp(0.0, 1.0);
+    let (g, y, r) = (
+        [60.0, 170.0, 90.0],
+        [235.0, 200.0, 60.0],
+        [210.0, 60.0, 50.0],
+    );
+    let lerp = |a: [f32; 3], b: [f32; 3], u: f32| {
+        Color32::from_rgb(
+            (a[0] + (b[0] - a[0]) * u) as u8,
+            (a[1] + (b[1] - a[1]) * u) as u8,
+            (a[2] + (b[2] - a[2]) * u) as u8,
+        )
+    };
+    let mid = (4.0f32).ln() / (12.0f32).ln();
+    if t < mid {
+        lerp(g, y, t / mid)
+    } else {
+        lerp(y, r, (t - mid) / (1.0 - mid))
+    }
+}
+
+fn paint(painter: &egui::Painter, origin: Pos2, scene: &[Prim]) {
+    let o = origin.to_vec2();
+    for p in scene {
+        match p {
+            Prim::Strip { xs, top, bot, fill } => {
+                let mut mesh = egui::Mesh::default();
+                for k in 0..xs.len() {
+                    mesh.colored_vertex(Pos2::new(xs[k], top[k]) + o, *fill);
+                    mesh.colored_vertex(Pos2::new(xs[k], bot[k]) + o, *fill);
+                }
+                for k in 0..xs.len().saturating_sub(1) {
+                    let i = (2 * k) as u32;
+                    mesh.add_triangle(i, i + 1, i + 2);
+                    mesh.add_triangle(i + 1, i + 3, i + 2);
+                }
+                painter.add(egui::Shape::mesh(mesh));
+            }
+            Prim::Line {
+                pts,
+                width,
+                color,
+                dash,
+            } => {
+                let pts: Vec<Pos2> = pts.iter().map(|p| *p + o).collect();
+                let stroke = Stroke::new(*width, *color);
+                if *dash {
+                    painter.extend(egui::Shape::dashed_line(&pts, stroke, 5.0, 4.0));
+                } else {
+                    painter.add(egui::Shape::line(pts, stroke));
+                }
+            }
+            Prim::Rect { rect, fill, stroke } => {
+                let r = rect.translate(o);
+                painter.rect_filled(r, 0.0, *fill);
+                if let Some((w, c)) = stroke {
+                    painter.rect_stroke(r, 0.0, Stroke::new(*w, *c), egui::StrokeKind::Inside);
+                }
+            }
+            Prim::Text {
+                pos,
+                text,
+                size,
+                color,
+                anchor,
+            } => {
+                painter.text(*pos + o, *anchor, text, FontId::proportional(*size), *color);
+            }
+        }
+    }
+}
+
+fn svg_colour(c: Color32) -> String {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    if a == 255 {
+        format!("rgb({r},{g},{b})")
+    } else {
+        format!("rgba({r},{g},{b},{:.3})", f32::from(a) / 255.0)
+    }
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn to_svg(scene: &[Prim], size: Vec2) -> String {
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {} {}" font-family="sans-serif">"#,
+        size.x, size.y, size.x, size.y
+    );
+    let _ = writeln!(s, r#"<rect width="100%" height="100%" fill="white"/>"#);
+    for p in scene {
+        match p {
+            Prim::Strip { xs, top, bot, fill } => {
+                let mut d = String::new();
+                for k in 0..xs.len() {
+                    let _ = write!(
+                        d,
+                        "{}{:.1},{:.1}",
+                        if k == 0 { "M" } else { " L" },
+                        xs[k],
+                        top[k]
+                    );
+                }
+                for k in (0..xs.len()).rev() {
+                    let _ = write!(d, " L{:.1},{:.1}", xs[k], bot[k]);
+                }
+                let _ = writeln!(s, r#"<path d="{d} Z" fill="{}"/>"#, svg_colour(*fill));
+            }
+            Prim::Line {
+                pts,
+                width,
+                color,
+                dash,
+            } => {
+                let pts: Vec<String> = pts
+                    .iter()
+                    .map(|p| format!("{:.1},{:.1}", p.x, p.y))
+                    .collect();
+                let _ = writeln!(
+                    s,
+                    r#"<polyline points="{}" fill="none" stroke="{}" stroke-width="{width}"{}/>"#,
+                    pts.join(" "),
+                    svg_colour(*color),
+                    if *dash {
+                        r#" stroke-dasharray="5 4""#
+                    } else {
+                        ""
+                    }
+                );
+            }
+            Prim::Rect { rect, fill, stroke } => {
+                let st = stroke.map_or(String::new(), |(w, c)| {
+                    format!(r#" stroke="{}" stroke-width="{w}""#, svg_colour(c))
+                });
+                let _ = writeln!(
+                    s,
+                    r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{}"{st}/>"#,
+                    rect.min.x,
+                    rect.min.y,
+                    rect.width(),
+                    rect.height(),
+                    if fill.a() == 0 {
+                        "none".into()
+                    } else {
+                        svg_colour(*fill)
+                    }
+                );
+            }
+            Prim::Text {
+                pos,
+                text,
+                size,
+                color,
+                anchor,
+            } => {
+                let ta = match anchor.x() {
+                    egui::Align::Min => "start",
+                    egui::Align::Center => "middle",
+                    egui::Align::Max => "end",
+                };
+                let db = match anchor.y() {
+                    egui::Align::Min => "hanging",
+                    egui::Align::Center => "central",
+                    egui::Align::Max => "alphabetic",
+                };
+                let _ = writeln!(
+                    s,
+                    r#"<text x="{:.1}" y="{:.1}" font-size="{size}" fill="{}" text-anchor="{ta}" dominant-baseline="{db}">{}</text>"#,
+                    pos.x,
+                    pos.y,
+                    svg_colour(*color),
+                    esc(text)
+                );
+            }
+        }
+    }
+    s.push_str("</svg>\n");
+    s
+}
+
+// ---------------------------------------------------------------- hover
+
+fn hit_well(sec: &Section, c: &CountyData, l: &Layout, p: Vec2) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, pw) in sec.wells.iter().enumerate() {
+        let dx = (l.x(pw.s) - p.x).abs();
+        if dx > 4.0 {
+            continue;
+        }
+        let row = c.logged_row[pw.well];
+        let collar = f64::from(c.wells.collar[row]);
+        let depth = c
+            .wells
+            .intervals(row)
+            .map(|k| c.intervals.bot[k])
+            .fold(0.0f32, f32::max);
+        let (y0, y1) = (l.y(collar), l.y(collar - f64::from(depth)));
+        if p.y >= y0 - 3.0 && p.y <= y1 + 3.0 {
+            // Prefer the well nearest the line among overlapping sticks.
+            let score = dx + pw.offset.abs() as f32 / 100.0;
+            if best.is_none_or(|b| score < b.1) {
+                best = Some((i, score));
+            }
+        }
+    }
+    best.map(|b| b.0)
+}
+
+fn point_tooltip(ui: &mut egui::Ui, st: &section::Station, z: f64) {
+    ui.label(format!(
+        "{:.2} km along the line · elevation {z:.0} m",
+        st.s / 1000.0
+    ));
+    if !st.ground.is_finite() {
+        ui.label("Outside the terrain data");
+        return;
+    }
+    let g = f64::from(st.ground);
+    let what = if z > g {
+        "Above ground".to_string()
+    } else if st.depth.is_finite() && z > f64::from(st.bedrock()) {
+        format!("Glacial sediment (modelled), {:.0} m below ground", g - z)
+    } else if st.depth.is_finite() {
+        format!("Bedrock, {:.0} m below ground", g - z)
+    } else {
+        format!("{:.0} m below ground", g - z)
+    };
+    ui.strong(what);
+    ui.label(format!("Ground {:.1} m", st.ground));
+    if st.depth.is_finite() {
+        ui.label(format!(
+            "Bedrock top {:.0} m ({:.0} m deep), 95% range {:.0}–{:.0} m",
+            st.bedrock(),
+            st.depth,
+            st.bedrock() - 1.96 * st.sd,
+            (st.bedrock() + 1.96 * st.sd).min(st.ground)
+        ));
+    }
+    if st.nearest_well.is_finite() {
+        ui.label(format!(
+            "Nearest bedrock well {:.0} m away",
+            st.nearest_well
+        ));
+    }
+}
+
+fn well_tooltip(ui: &mut egui::Ui, c: &CountyData, pw: &section::ProjectedWell) {
+    let row = c.logged_row[pw.well];
+    let w = &c.wells;
+    ui.strong(format!("Well {} (CWI)", w.id[row]));
+    ui.label(format!(
+        "{:.0} m {} of the line · collar {:.1} m · logged to {:.0} m",
+        pw.offset.abs(),
+        if pw.offset >= 0.0 { "right" } else { "left" },
+        w.collar[row],
+        w.intervals(row)
+            .map(|k| c.intervals.bot[k])
+            .fold(0.0f32, f32::max)
+    ));
+    let iv = &c.intervals;
+    let r = w.intervals(row);
+    let n = r.len();
+    for k in r.take(14) {
+        let m = Material::from_u8(iv.material[k]);
+        let desc = iv.desc.get(k);
+        let desc: String = desc.chars().take(48).collect();
+        ui.horizontal(|ui| {
+            let (sw, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+            ui.painter().rect_filled(sw, 1.0, material_colour(m));
+            ui.small(format!(
+                "{:.0}–{:.0} m  {}  {}",
+                iv.top[k],
+                iv.bot[k],
+                iv.strat.get(k),
+                desc
+            ));
+        });
+    }
+    if n > 14 {
+        ui.small(format!("… {} more intervals", n - 14));
+    }
+}
+
+/// Legend for the side panel.
+pub fn legend(ui: &mut egui::Ui) {
+    let item = |ui: &mut egui::Ui, c: Color32, t: &str| {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 10.0), Sense::hover());
+            ui.painter().rect_filled(r, 1.0, c);
+            ui.small(t);
+        });
+    };
+    ui.strong("Cross-section");
+    item(ui, SEDIMENT, "Glacial sediment (modelled)");
+    item(ui, BEDROCK, "Bedrock (modelled top, 95% band)");
+    ui.small("Well logs:");
+    item(
+        ui,
+        material_colour(Some(Material::Coarse)),
+        "Sand and gravel",
+    );
+    item(
+        ui,
+        material_colour(Some(Material::Fine)),
+        "Clay, silt, till",
+    );
+    item(
+        ui,
+        material_colour(Some(Material::Sediment)),
+        "Sediment, texture unknown",
+    );
+    item(ui, material_colour(Some(Material::Organic)), "Peat, muck");
+    item(ui, material_colour(Some(Material::Fill)), "Fill");
+    item(ui, material_colour(Some(Material::Bedrock)), "Bedrock");
+    item(ui, material_colour(None), "Not interpreted");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_split_on_gaps_and_drop_single_stations() {
+        let ok = [true, true, false, true, false, true, true, true];
+        assert_eq!(runs(ok.len(), |k| ok[k]), vec![0..2, 5..8]);
+        assert!(runs(0, |_| true).is_empty());
+    }
+
+    #[test]
+    fn layout_maps_both_ways_and_honours_exaggeration() {
+        let l = Layout {
+            left: 50.0,
+            top: 20.0,
+            w: 1000.0,
+            h: 400.0,
+            length: 10_000.0,
+            z_top: 300.0,
+            z_bot: 200.0,
+            ve: 0.0,
+        };
+        assert_eq!(l.x(0.0), 50.0);
+        assert_eq!(l.x(10_000.0), 1050.0);
+        assert_eq!(l.y(300.0), 20.0);
+        assert_eq!(l.y(200.0), 420.0);
+        assert!((l.s_of(l.x(1234.0)) - 1234.0).abs() < 1e-3);
+        assert!((l.z_of(l.y(256.0)) - 256.0).abs() < 1e-3);
+        // 1000 px for 10 km horizontally (0.1 px/m), 400 px for 100 m
+        // vertically (4 px/m): 40× exaggeration.
+        let hs = f64::from(l.w) / l.length;
+        let vs = f64::from(l.h) / (l.z_top - l.z_bot);
+        assert!((vs / hs - 40.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn svg_is_well_formed_and_escaped() {
+        let scene = vec![
+            Prim::Strip {
+                xs: vec![0.0, 10.0],
+                top: vec![1.0, 2.0],
+                bot: vec![5.0, 6.0],
+                fill: Color32::from_rgba_unmultiplied(10, 20, 30, 128),
+            },
+            Prim::Text {
+                pos: Pos2::new(1.0, 2.0),
+                text: "Sand & gravel <coarse>".into(),
+                size: 11.0,
+                color: Color32::BLACK,
+                anchor: Align2::CENTER_TOP,
+            },
+        ];
+        let s = to_svg(&scene, Vec2::new(100.0, 50.0));
+        assert!(s.starts_with("<svg") && s.trim_end().ends_with("</svg>"));
+        assert!(s.contains(r#"<path d="M0.0,1.0 L10.0,2.0 L10.0,6.0 L0.0,5.0 Z""#));
+        assert!(s.contains("rgba(10,20,30,0.502)"));
+        assert!(s.contains("Sand &amp; gravel &lt;coarse&gt;"));
+        assert!(s.contains(r#"text-anchor="middle" dominant-baseline="hanging""#));
+    }
+
+    #[test]
+    fn distance_colours_run_green_to_red() {
+        let g = distance_colour(100.0);
+        let r = distance_colour(10_000.0);
+        assert!(g.g() > g.r() && r.r() > r.g());
+        assert_eq!(distance_colour(250.0), distance_colour(50.0));
+    }
+}

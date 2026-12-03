@@ -10,11 +10,13 @@
 //! - [`cv`]: spatially blocked cross-validation and error metrics.
 //! - [`synth`]: synthetic fields with known truth for the tests.
 
+pub mod bedrock;
 pub mod cv;
 pub mod interp;
 pub mod kdtree;
 pub mod linalg;
 pub mod rng;
+pub mod section;
 pub mod surface;
 pub mod synth;
 pub mod variogram;

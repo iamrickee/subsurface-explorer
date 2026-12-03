@@ -12,6 +12,7 @@
 //! ```
 
 mod arcgis;
+mod bake;
 mod build;
 mod convert;
 mod cwi;
@@ -86,6 +87,12 @@ enum Cmd {
         /// Build only the statewide base map (no county packages).
         #[arg(long)]
         state: bool,
+    },
+    /// Fit the modelled surfaces to built packages and store them as grids
+    /// (data/processed/<County>/surfaces). Needs only the package.
+    Bake {
+        /// County names; default: the pilot counties.
+        names: Vec<String>,
     },
     /// Delete raw and converted data that a verified package has made redundant
     /// (re-fetchable; manifest entries are dropped with the files).
@@ -181,6 +188,18 @@ fn main() -> Result<()> {
             };
             for c in cs {
                 build::build(&cli.data, c)?;
+                bake::county(&cli.data, c)?;
+            }
+            Ok(())
+        }
+        Cmd::Bake { names } => {
+            let cs = if names.is_empty() {
+                counties(&sources::PILOTS.map(String::from))?
+            } else {
+                counties(&names)?
+            };
+            for c in cs {
+                bake::county(&cli.data, c)?;
             }
             Ok(())
         }

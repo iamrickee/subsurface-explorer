@@ -13,8 +13,10 @@ cut into them, and how confident the model is at each depth.
 >   pilot counties.
 > - **M3:** the modelling engine's baseline: kriged bedrock surfaces, validated on held-out
 >   wells.
+> - **M4:** cross-sections. Draw a line on a pilot county and get a live section with the
+>   modelled bedrock surface, its 95% band and the nearby well logs, exportable as SVG or PNG.
 >
-> Cross-sections come next. See the [roadmap](#roadmap).
+> The full stratigraphic column comes next. See the [roadmap](#roadmap).
 
 ## What it will do
 
@@ -88,6 +90,12 @@ Highlights of `engine`:
 
 Highlights of `render` and `app`:
 
+- **Live cross-sections.**
+  - **What it shows:** the 10 m lidar ground, the kriged bedrock surface with its 95% band, the
+    distance to the nearest bedrock well, and every logged well within a chosen distance,
+    projected onto the line and coloured by what the driller found.
+  - **Speed:** dragging a vertex resamples the section every frame, in 0.65 ms (p99 1.6 ms).
+  - **Export:** the same figure saves as SVG or PNG.
 - **Terrain streamed from the package pyramid.** The map draws one level of the DEM pyramid
   for the whole view (the finest whose cells are at least a pixel) and decodes tiles on
   background threads. Until a sharper tile arrives, its loaded parent is drawn in its place, so
@@ -127,6 +135,9 @@ cargo run --release -p ingest -- build
 # Only the statewide base map the app's state view draws (data/processed/state)
 cargo run --release -p ingest -- build --state
 
+# Fit the modelled surfaces and bake them into the packages (needs only the packages)
+cargo run --release -p ingest -- bake
+
 # Once a package is built from a reviewed mapping, delete the raw data behind it
 cargo run --release -p ingest -- prune Dakota --dry-run
 ```
@@ -142,12 +153,18 @@ Then run the app (it reads `data/processed`):
 ```sh
 cargo run --release -p app
 cargo run --release -p app -- --county Dakota      # open a county straight away
+cargo run --release -p app -- --county Dakota --section 480000,4966000,516000,4936000 --export section.svg
 cargo run --release -p app -- --bench --fullscreen # frame-time benchmark, then exit
 ```
 
 Drag to pan, scroll to zoom, double-click to zoom in, click a blue-outlined county to open it,
-and press Escape to go back to the state. The Display menu has the hillshade and contour
+and press Escape to go back to the state. The Display menu has the hillshade, contour and well
 settings.
+
+In a county, turn on **Draw section**. Then either drag on the map for a straight line, or click
+points and double-click to finish. Drag a vertex to move it (the section follows live), and
+right-click a vertex to delete it. Hover over the section for depths, the bedrock estimate and
+its uncertainty, or over a well for its log.
 
 Downloaded, intermediate and built data (`data/raw/`, `data/derived/`, `data/processed/`) is
 not committed; it's all reproducible from the manifest and the mapping files.
@@ -162,7 +179,7 @@ made about it.
 - [x] **M2: Terrain map.** Desktop app with shaded relief, pan and zoom, county picker.
 - [x] **M3: Model baseline.** Kriged bedrock surface and one unit thickness, with spatially
       blocked cross-validation against IDW and nearest-well baselines.
-- [ ] **M4: Cross-sections.** Draw a line, get a section with uncertainty and nearby wells.
+- [x] **M4: Cross-sections.** Draw a line, get a section with uncertainty and nearby wells.
 - [ ] **M5: Full column.** All bedrock formations, buried valleys and the sand-and-gravel
       probability model; "bedrock is deeper than here" wells used as constraints; validated
       against MGS atlas surfaces.

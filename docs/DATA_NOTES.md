@@ -346,6 +346,8 @@ Otter Tail is the censored-data case: 99.5% of its bedrock information is "the t
 
 The upper units agree to about 0.4 m, which confirms the chain. The deeper Cambrian offsets are §9 item 6. Otter Tail's handful of bedrock wells sit about 3.5 m above the atlas surface, which was also drawn from other data (geophysics, sand-and-gravel pits).
 
+**Baked surfaces (M4, 2026-12-03).** `ingest bake` adds `surfaces/bedrock_depth.bin` and `surfaces/bedrock_depth_sd.bin` (100 m, 0.6 MB for Dakota and 1.0 MB for Otter Tail), lists them in `meta.json` `files` (so `verify` and `prune` hash them) and describes them in `meta.json` `surfaces`. It needs only the package, so it works on pruned counties. `ingest build` runs it after each county.
+
 **Disk.** A package is about 4% of the raw and converted data behind it: Dakota's 65 MB (with references) against 1,382 MB for `prune`. The statewide bulk (CWI tables, MGS vector layers) adds 2.4 GB, freed by `prune --statewide`.
 
 ---

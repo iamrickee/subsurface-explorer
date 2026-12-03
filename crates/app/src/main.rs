@@ -1,7 +1,7 @@
 //! Minnesota Subsurface Explorer: the desktop app.
 //!
 //! ```text
-//! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--bench] [--fullscreen] [--screenshot FILE.png]
+//! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--bench] [--fullscreen] [--screenshot FILE.png]
 //! ```
 //!
 //! `--data` is the processed-data directory (default `data/processed`, built
@@ -15,6 +15,7 @@ mod app;
 mod bench;
 mod data;
 mod png;
+mod section_ui;
 
 use std::path::PathBuf;
 
@@ -32,6 +33,8 @@ fn args() -> Result<Args, String> {
             bench: false,
             screenshot: None,
             camera: None,
+            section: None,
+            export: None,
         },
         fullscreen: false,
     };
@@ -42,6 +45,22 @@ fn args() -> Result<Args, String> {
             "--county" => a.opts.county = Some(it.next().ok_or("--county needs a name")?),
             "--bench" => a.opts.bench = true,
             "--fullscreen" => a.fullscreen = true,
+            "--export" => {
+                a.opts.export = Some(it.next().ok_or("--export needs FILE.svg or FILE.png")?)
+            }
+            "--section" => {
+                let v: Vec<f64> = it
+                    .next()
+                    .ok_or("--section needs E,N,E,N[,...]")?
+                    .split(',')
+                    .map(|s| s.trim().parse::<f64>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("--section: {e}"))?;
+                if v.len() < 4 || !v.len().is_multiple_of(2) {
+                    return Err("--section needs at least two E,N vertices".into());
+                }
+                a.opts.section = Some(v.chunks(2).map(|c| [c[0], c[1]]).collect());
+            }
             "--screenshot" => {
                 a.opts.screenshot = Some(it.next().ok_or("--screenshot needs a file")?.into())
             }
@@ -63,7 +82,7 @@ fn args() -> Result<Args, String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "usage: subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--bench] [--fullscreen] [--screenshot FILE.png]"
+                    "usage: subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--bench] [--fullscreen] [--screenshot FILE.png]"
                 );
                 std::process::exit(0);
             }
