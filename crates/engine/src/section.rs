@@ -133,6 +133,34 @@ pub struct Section {
     pub wells: Vec<ProjectedWell>,
     /// DEM level and cell size the terrain was sampled from.
     pub dem_cell: f64,
+    /// Column units sampled (0 without a column).
+    pub units: usize,
+    /// Layer-cake top of each unit at each station, `[station * units + unit]`,
+    /// and its (calibrated) standard deviation.
+    pub tops: Vec<f32>,
+    pub top_sd: Vec<f32>,
+}
+
+impl Section {
+    /// Layer-cake tops at station `k` as predictions (for `column::unit_at`).
+    pub fn tops_at(&self, k: usize) -> Vec<crate::Pred> {
+        (0..self.units)
+            .map(|u| crate::Pred {
+                mean: f64::from(self.tops[k * self.units + u]),
+                var: f64::from(self.top_sd[k * self.units + u]).powi(2),
+            })
+            .collect()
+    }
+}
+
+/// Baked column grids: the reference top (elevation) and each unit's thickness.
+pub struct ColumnGrids<'a> {
+    pub reference: usize,
+    pub reference_top: (&'a Grid, &'a Grid),
+    /// Per unit (None for the bottom unit or a unit without data).
+    pub thickness: Vec<Option<(&'a Grid, &'a Grid)>>,
+    /// Per unit factor on the variance of its top.
+    pub var_scale: &'a [f64],
 }
 
 /// What a section is sampled from.
@@ -144,6 +172,7 @@ pub struct Sources<'a> {
     pub fitted_wells: Option<&'a KdTree>,
     /// Candidate wells to project (package coordinates).
     pub wells: &'a [[f64; 2]],
+    pub column: Option<ColumnGrids<'a>>,
 }
 
 /// Most stations a section gets; long lines are sampled from coarser DEM levels.
@@ -207,7 +236,34 @@ pub fn sample(line: &[[f64; 2]], buffer: f64, src: Sources<'_>) -> Section {
             sd,
             nearest_well,
         });
+        if let Some(c) = &src.column {
+            let g = |(m, s): (&Grid, &Grid)| crate::Pred {
+                mean: f64::from(m.sample_bilinear(p[0], p[1])),
+                var: f64::from(s.sample_bilinear(p[0], p[1])).powi(2),
+            };
+            let r = g(c.reference_top);
+            let th: Vec<crate::column::Thick> = c
+                .thickness
+                .iter()
+                .map(|t| {
+                    t.map_or(crate::column::Thick::default(), |t| {
+                        let q = g(t);
+                        crate::column::Thick {
+                            mean: q.mean.max(0.0),
+                            var: q.var,
+                        }
+                    })
+                })
+                .collect();
+            let tops = crate::column::stack(c.reference, r, &th);
+            for (u, t) in tops.iter().enumerate() {
+                sec.tops.push(t.mean as f32);
+                let scale = c.var_scale.get(u).copied().unwrap_or(1.0);
+                sec.top_sd.push((t.var * scale).sqrt() as f32);
+            }
+        }
     }
+    sec.units = src.column.as_ref().map_or(0, |c| c.thickness.len());
 
     // Project wells within the buffer onto the nearest segment.
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
@@ -294,6 +350,7 @@ mod tests {
                 bedrock: Some((&mean, &sd)),
                 fitted_wells: Some(&fitted),
                 wells: &wells,
+                column: None,
             },
         );
         assert_eq!(sec.length, 3000.0);
@@ -318,6 +375,47 @@ mod tests {
     }
 
     #[test]
+    fn column_tops_are_stacked_at_every_station() {
+        let flat = |v: f32| {
+            let mut g = Grid::new(0.0, 0.0, 100.0, 40, 30);
+            g.data.iter_mut().for_each(|x| *x = v);
+            g
+        };
+        let (rm, rs) = (flat(100.0), flat(3.0));
+        let (t0, t0s, t1, t1s) = (flat(10.0), flat(4.0), flat(20.0), flat(0.0));
+        let mut ds = DemSampler::new(dem());
+        let scale = [2.0, 1.0, 1.0];
+        let sec = sample(
+            &[[500.0, 500.0], [1500.0, 500.0]],
+            100.0,
+            Sources {
+                dem: &mut ds,
+                bedrock: None,
+                fitted_wells: None,
+                wells: &[],
+                column: Some(ColumnGrids {
+                    reference: 1,
+                    reference_top: (&rm, &rs),
+                    thickness: vec![Some((&t0, &t0s)), Some((&t1, &t1s)), None],
+                    var_scale: &scale,
+                }),
+            },
+        );
+        assert_eq!(sec.units, 3);
+        for k in 0..sec.stations.len() {
+            let t = sec.tops_at(k);
+            let m: Vec<f64> = t.iter().map(|p| p.mean).collect();
+            assert_eq!(m, vec![110.0, 100.0, 80.0]);
+            // Unit 0: (9 + 16) × 2; unit 1: 9; unit 2: 9 + 0.
+            assert!(
+                (t[0].var - 50.0).abs() < 1e-3
+                    && (t[1].var - 9.0).abs() < 1e-3
+                    && (t[2].var - 9.0).abs() < 1e-3
+            );
+        }
+    }
+
+    #[test]
     fn long_lines_use_coarser_levels_and_outside_is_nan() {
         let mut ds = DemSampler::new(dem());
         let sec = sample(
@@ -328,6 +426,7 @@ mod tests {
                 bedrock: None,
                 fitted_wells: None,
                 wells: &[],
+                column: None,
             },
         );
         assert_eq!(sec.dem_cell, 20.0);

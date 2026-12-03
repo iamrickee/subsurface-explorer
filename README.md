@@ -15,8 +15,12 @@ cut into them, and how confident the model is at each depth.
 >   wells.
 > - **M4:** cross-sections. Draw a line on a pilot county and get a live section with the
 >   modelled bedrock surface, its 95% band and the nearby well logs, exportable as SVG or PNG.
+> - **M5:** the full column. Sections show every bedrock formation by name (13 in Dakota,
+>   with pinch-outs and buried-valley erosion), the chance of sand and gravel in the glacial
+>   drift, and optionally a bedrock surface that honours wells that stopped in sediment. All
+>   of it is validated on held-out wells, with calibrated uncertainty.
 >
-> The full stratigraphic column comes next. See the [roadmap](#roadmap).
+> The web version comes next. See the [roadmap](#roadmap).
 
 ## What it will do
 
@@ -87,6 +91,17 @@ Highlights of `engine`:
   21.4 m). Its 95% band covers 94% of held-out wells. Random per-well folds would have
   reported errors about twice as small. See [docs/VALIDATION.md](docs/VALIDATION.md) and
   [docs/METHOD.md](docs/METHOD.md).
+- **The full formation column.**
+  - **How it's built:** a layer cake of unit thicknesses hung from the best-sampled
+    formation top, cut by the bedrock surface where buried valleys eroded it.
+  - **Accuracy:** in Dakota, formation tops at held-out wells come out at RMSE 12.3 m, against
+    15.3 m for IDW and 18.7 m for the nearest well. The main aquifers (St. Peter, Prairie du
+    Chien) are within 5–8 m.
+  - **Calibration:** each unit's uncertainty is calibrated by an inner cross-validation, so
+    its 95% band holds 90–95% of held-out tops for the well-sampled units.
+- **Sand and gravel as a probability.** The model is 3D indicator kriging, with the
+  vertical-to-horizontal anisotropy measured from the logs and the probabilities calibrated:
+  held-out predictions match observed frequencies to within about 0.05 in nearly every bin.
 
 Highlights of `render` and `app`:
 
@@ -180,7 +195,7 @@ made about it.
 - [x] **M3: Model baseline.** Kriged bedrock surface and one unit thickness, with spatially
       blocked cross-validation against IDW and nearest-well baselines.
 - [x] **M4: Cross-sections.** Draw a line, get a section with uncertainty and nearby wells.
-- [ ] **M5: Full column.** All bedrock formations, buried valleys and the sand-and-gravel
+- [x] **M5: Full column.** All bedrock formations, buried valleys and the sand-and-gravel
       probability model; "bedrock is deeper than here" wells used as constraints; validated
       against MGS atlas surfaces.
 - [ ] **M6: Web version.** WebAssembly build served from static hosting.

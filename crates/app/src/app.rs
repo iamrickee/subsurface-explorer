@@ -671,13 +671,13 @@ impl App {
                 s.method,
                 fmt_int(s.wells),
                 s.cv_block_m / 1000.0,
-                s.cv_mae_m,
-                s.cv_rmse_m,
-                s.cv_cover_95 * 100.0
+                s.cv_mae_m.unwrap_or(f64::NAN),
+                s.cv_rmse_m.unwrap_or(f64::NAN),
+                s.cv_cover_95.unwrap_or(f64::NAN) * 100.0
             ));
         }
         ui.add_space(8.0);
-        section_ui::legend(ui);
+        section_ui::legend(ui, Some(&o.data));
     }
 
     fn legend(&self, ui: &mut egui::Ui) {
@@ -1063,7 +1063,12 @@ impl App {
     /// `--screenshot`: once nothing has been loading or moving for a while,
     /// grab the window, save it and close.
     fn screenshot_step(&mut self, ctx: &egui::Context) {
-        if self.section.is_dirty() {
+        if self.section.is_dirty()
+            || self
+                .open
+                .as_ref()
+                .is_some_and(|o| self.section.texture_pending(&o.data))
+        {
             return;
         }
         let busy = self.loading() || self.flight.is_some();
@@ -1131,7 +1136,10 @@ impl App {
         let Some(o) = &self.open else {
             return;
         };
-        if self.section.is_dirty() || self.section.section.is_none() {
+        if self.section.is_dirty()
+            || self.section.section.is_none()
+            || self.section.texture_pending(&o.data)
+        {
             return;
         }
         let name = self.state.counties[o.idx].name.clone();

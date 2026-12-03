@@ -159,6 +159,9 @@ pub struct Kriging {
     /// Predictions that fell back to the local mean (system unsolvable even
     /// with jitter), for diagnostics.
     pub fallbacks: std::sync::atomic::AtomicUsize,
+    /// Per-observation error variance (the nugget unless set by
+    /// [`Kriging::with_noise`]).
+    noise: Option<Vec<f64>>,
 }
 
 impl Kriging {
@@ -179,7 +182,25 @@ impl Kriging {
             k: k.max(1),
             drift,
             fallbacks: Default::default(),
+            noise: None,
         }
+    }
+
+    /// Like [`Kriging::new`], but each observation has its own error variance
+    /// instead of the model's nugget (e.g. pseudo-observations imputed from
+    /// inequality constraints, which are more or less certain than a log).
+    pub fn with_noise(
+        pts: &[[f64; 2]],
+        vals: &[f64],
+        noise: Vec<f64>,
+        model: Model,
+        k: usize,
+        drift: bool,
+    ) -> Self {
+        assert_eq!(noise.len(), pts.len());
+        let mut s = Self::new(pts, vals, model, k, drift);
+        s.noise = Some(noise);
+        s
     }
 
     pub fn predict(&self, p: [f64; 2]) -> Pred {
@@ -213,7 +234,7 @@ impl Kriging {
             let pi = self.tree.point(i);
             for (c, &(j, _)) in nb.iter().enumerate().skip(r) {
                 let v = if r == c {
-                    self.model.sill()
+                    self.model.psill + self.noise.as_ref().map_or(self.model.nugget, |n| n[i])
                 } else {
                     let pj = self.tree.point(j);
                     self.model.cov((pi[0] - pj[0]).hypot(pi[1] - pj[1]))

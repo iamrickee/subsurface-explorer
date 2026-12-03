@@ -59,6 +59,10 @@ pub struct ThicknessPred {
     pub if_present: f64,
     /// The model's thickness: `if_present` where `p_present ≥ 0.5`, else 0.
     pub thickness: f64,
+    /// Variance of the thickness where present (lognormal, from the
+    /// log-thickness kriging variance); 0 where absent; NaN for methods
+    /// without a variance.
+    pub var: f64,
 }
 
 /// Hurdle model for a unit that pinches out.
@@ -96,14 +100,21 @@ impl Hurdle {
 
     pub fn predict(&self, p: [f64; 2]) -> ThicknessPred {
         let pp = self.presence.predict(p).mean.clamp(0.0, 1.0);
-        let t = self
-            .log_thickness
-            .as_ref()
-            .map_or(0.0, |f| f.predict(p).mean.exp());
+        let lp = self.log_thickness.as_ref().map(|f| f.predict(p));
+        let t = lp.map_or(0.0, |l| l.mean.exp());
+        let present = pp >= 0.5;
+        let var = match lp {
+            Some(l) if present => {
+                // Lognormal with log-mean l.mean and log-variance l.var.
+                (l.var.exp() - 1.0) * (2.0 * l.mean + l.var).exp()
+            }
+            _ => 0.0,
+        };
         ThicknessPred {
             p_present: pp,
             if_present: t,
-            thickness: if pp >= 0.5 { t } else { 0.0 },
+            thickness: if present { t } else { 0.0 },
+            var,
         }
     }
 }
