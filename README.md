@@ -20,7 +20,10 @@ cut into them, and how confident the model is at each depth.
 >   drift, and optionally a bedrock surface that honours wells that stopped in sediment. All
 >   of it is validated on held-out wells, with calibrated uncertainty.
 >
-> The web version comes next. See the [roadmap](#roadmap).
+> - **M6:** the web version. The same Rust app runs in the browser on WebGPU, with a WebGL2
+>   fallback, from static files. See [docs/WEB.md](docs/WEB.md).
+>
+> Polish comes next. See the [roadmap](#roadmap).
 
 ## What it will do
 
@@ -41,8 +44,8 @@ it the hard test).
 
 ## How it's built
 
-An all-Rust Cargo workspace: egui for the interface, hand-written wgpu for the map, and (from
-M6) Trunk for the web build.
+An all-Rust Cargo workspace: egui for the interface, hand-written wgpu for the map, and Trunk for the
+web build.
 
 ```
 crates/
@@ -172,6 +175,13 @@ cargo run --release -p app -- --county Dakota --section 480000,4966000,516000,49
 cargo run --release -p app -- --bench --fullscreen # frame-time benchmark, then exit
 ```
 
+In the browser (needs Trunk: `cargo install trunk`):
+
+```sh
+cargo run --release -p ingest -- publish   # data for the site, into web/data
+trunk serve                                 # http://127.0.0.1:8765 (or `trunk build --release` for dist/)
+```
+
 Drag to pan, scroll to zoom, double-click to zoom in, click a blue-outlined county to open it,
 and press Escape to go back to the state. The Display menu has the hillshade, contour and well
 settings.
@@ -198,7 +208,7 @@ made about it.
 - [x] **M5: Full column.** All bedrock formations, buried valleys and the sand-and-gravel
       probability model; "bedrock is deeper than here" wells used as constraints; validated
       against MGS atlas surfaces.
-- [ ] **M6: Web version.** WebAssembly build served from static hosting.
+- [x] **M6: Web version.** WebAssembly build served from static hosting.
 - [ ] **M7: Polish.** Well inspector, shareable views, rivers and roads on the base map, method
       and validation write-ups.
 

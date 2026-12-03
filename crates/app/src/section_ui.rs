@@ -13,7 +13,7 @@ use geo_core::package::Material;
 use render::Camera;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use web_time::Instant;
 
 /// Pixels within which a vertex can be grabbed.
 const GRAB_PX: f32 = 9.0;
@@ -545,7 +545,7 @@ impl SectionTool {
             self.texture.as_ref(),
         );
         let svg = to_svg(&scene, size);
-        write_export(path, svg.as_bytes()).map_err(|e| e.to_string())
+        write_export(path, svg.as_bytes())
     }
 
     /// Grab the plot as PNG on the next frame (needs the panel drawn once).
@@ -601,14 +601,7 @@ impl SectionTool {
             pixels.extend_from_slice(&img.pixels[row + x0..row + x0 + w]);
         }
         let crop = egui::ColorImage::new([w, h], pixels);
-        let p = std::path::Path::new(path);
-        let res = match p.parent() {
-            Some(d) if !d.as_os_str().is_empty() => {
-                std::fs::create_dir_all(d).map_err(|e| e.to_string())
-            }
-            _ => Ok(()),
-        }
-        .and_then(|_| crate::png::save(p, &crop));
+        let res = crate::png::encode(&crop).and_then(|b| write_export(path, &b));
         self.message = Some(match res {
             Ok(()) => format!("Saved {path}"),
             Err(e) => format!("Couldn't save {path}: {e}"),
@@ -618,19 +611,33 @@ impl SectionTool {
 }
 
 fn export_path(county: &str, ext: &str) -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     format!("exports/{}-section-{secs}.{ext}", county.replace(' ', "_"))
 }
 
-fn write_export(path: &str, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(d) = std::path::Path::new(path).parent()
-        && !d.as_os_str().is_empty()
+/// Save an export: a file natively, a browser download on the web.
+fn write_export(path: &str, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
     {
-        std::fs::create_dir_all(d)?;
+        if let Some(d) = std::path::Path::new(path).parent()
+            && !d.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, bytes).map_err(|e| e.to_string())
     }
-    std::fs::write(path, bytes)
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let mime = if name.ends_with(".svg") {
+            "image/svg+xml"
+        } else {
+            "image/png"
+        };
+        crate::web::download(name, bytes, mime)
+    }
 }
 
 fn station_at(sec: &Section, s: f64) -> usize {
@@ -1665,8 +1672,16 @@ impl TexGrid {
     }
 }
 
+/// Texture grid size; smaller on the web, where it is computed on the main
+/// thread (one short pause after the line stops moving).
+#[cfg(not(target_arch = "wasm32"))]
 const COLS: usize = 220;
+#[cfg(not(target_arch = "wasm32"))]
 const ROWS: usize = 140;
+#[cfg(target_arch = "wasm32")]
+const COLS: usize = 120;
+#[cfg(target_arch = "wasm32")]
+const ROWS: usize = 80;
 
 /// Evaluate the texture model over the sediment of a section (parallel).
 fn texture_grid(sec: &Section, m: &engine::texture::TextureModel) -> TexGrid {
@@ -1786,11 +1801,20 @@ impl SectionTool {
             && let (Some(sec), Some(model)) = (&self.section, &c.texture)
         {
             let (tx, rx) = std::sync::mpsc::channel();
-            let (sec, model, ctx) = (sec.clone(), model.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(texture_grid(&sec, &model));
-                ctx.request_repaint();
-            });
+            // A background thread natively; on the web (no threads) it runs
+            // here, once, after the line has settled.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let (sec, model, ctx) = (sec.clone(), model.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(texture_grid(&sec, &model));
+                    ctx.request_repaint();
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = tx.send(texture_grid(sec, model));
+            }
             self.tex_job = Some((self.computes, rx));
         }
         if self.tex_job.is_some()

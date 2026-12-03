@@ -1,0 +1,13 @@
+# Web build. Publish the data first (`cargo run --release -p ingest -- publish`),
+# then run `trunk serve` or `trunk build --release` from the repo root.
+
+[build]
+target = "crates/app/index.html"
+dist = "dist"
+
+[watch]
+watch = ["crates", "Cargo.toml"]
+ignore = ["dist", "web"]
+
+[serve]
+port = 8765

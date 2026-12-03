@@ -6,3 +6,7 @@
 /data/derived/
 # Built packages are reproducible from raw data + data/mappings (ingest build).
 /data/processed/
+
+# Web build: published data and trunk output (rebuilt by `ingest publish` and `trunk build`).
+/web/data/
+/dist/

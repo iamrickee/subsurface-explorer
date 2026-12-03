@@ -92,6 +92,8 @@ pub struct App {
     ppp: f32,
     section: SectionTool,
     show_wells: bool,
+    /// Graphics backend in use (e.g. "WebGPU", "WebGL2", "Vulkan").
+    backend: String,
     start_section: Option<Vec<[f64; 2]>>,
     /// `--export`: (path, PNG requested).
     export: Option<(String, bool)>,
@@ -169,6 +171,11 @@ impl App {
             ramp: state.meta.elevation_range,
             ..Default::default()
         };
+        let backend = match rs.adapter.get_info().backend {
+            eframe::wgpu::Backend::BrowserWebGpu => "WebGPU".to_string(),
+            eframe::wgpu::Backend::Gl if cfg!(target_arch = "wasm32") => "WebGL2".to_string(),
+            b => format!("{b:?}"),
+        };
         if bench {
             let info = rs.adapter.get_info();
             println!(
@@ -211,6 +218,7 @@ impl App {
             ppp: 1.0,
             section: SectionTool::default(),
             show_wells: true,
+            backend,
         })
     }
 
@@ -242,7 +250,7 @@ impl App {
         self.open = None;
         self.section.reset();
         let c = &self.state.counties[idx];
-        self.pending = Some(Pending::start(&self.state.dir, idx, &c.slug, ctx.clone()));
+        self.pending = Some(Pending::start(&self.state.base, idx, &c.slug, ctx.clone()));
     }
 
     fn back_to_state(&mut self, now: f64) {
@@ -538,13 +546,16 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     match self.perf.frame_ms() {
                         Some(ms) => ui.monospace(format!(
-                            "{:.0} fps · {ms:.1} ms (CPU {:.1} ms)",
+                            "{} · {:.0} fps · {ms:.1} ms (CPU {:.1} ms)",
+                            self.backend,
                             1000.0 / ms,
                             self.perf.cpu * 1000.0
                         )),
-                        None => {
-                            ui.monospace(format!("idle (CPU {:.1} ms)", self.perf.cpu * 1000.0))
-                        }
+                        None => ui.monospace(format!(
+                            "{} · idle (CPU {:.1} ms)",
+                            self.backend,
+                            self.perf.cpu * 1000.0
+                        )),
                     };
                 });
             });
@@ -613,8 +624,20 @@ impl App {
         let Some(o) = self.open.as_ref().filter(|o| o.idx == f) else {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Loading package…");
+                ui.label(match c.package_bytes {
+                    Some(b) => format!("Loading the county package ({:.0} MB)…", b as f64 / 1e6),
+                    None => "Loading the county package…".into(),
+                });
             });
+            if let Some(p) = &self.pending {
+                let (done, all) = p.progress();
+                if all > 0 {
+                    ui.add(
+                        egui::ProgressBar::new(done as f32 / all as f32)
+                            .text(format!("{done} of {all} files")),
+                    );
+                }
+            }
             return;
         };
         let m = &o.data.meta;

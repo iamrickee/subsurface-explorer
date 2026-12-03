@@ -21,6 +21,7 @@ mod manifest;
 mod mapping;
 mod net;
 mod prune;
+mod publish;
 mod sources;
 mod state;
 mod tiff;
@@ -93,6 +94,12 @@ enum Cmd {
     Bake {
         /// County names; default: the pilot counties.
         names: Vec<String>,
+    },
+    /// Assemble the data for the web build: what the app downloads, copied to
+    /// OUT (default web/data), with download sizes in its manifest.
+    Publish {
+        #[arg(long, default_value = "web/data")]
+        out: PathBuf,
     },
     /// Delete raw and converted data that a verified package has made redundant
     /// (re-fetchable; manifest entries are dropped with the files).
@@ -203,6 +210,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Publish { out } => publish::publish(&cli.data, &out),
         Cmd::Prune {
             names,
             statewide,

@@ -11,7 +11,7 @@
 use crate::app::App;
 use render::{Camera, LayerStats};
 use std::f64::consts::PI;
-use std::time::Instant;
+use web_time::Instant;
 
 const WARMUP_S: f64 = 1.5;
 const STATE_S: f64 = 8.0;
