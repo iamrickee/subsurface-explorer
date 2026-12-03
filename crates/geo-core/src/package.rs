@@ -900,12 +900,13 @@ pub struct SurfaceInfo {
     pub variogram: String,
     /// Observations the surface was fitted to.
     pub wells: usize,
-    /// Spatially blocked cross-validation of the same model (docs/VALIDATION.md).
+    /// Spatially blocked cross-validation of the same model (docs/VALIDATION.md);
+    /// None where there was nothing to hold out.
     pub cv_block_m: f64,
-    pub cv_mae_m: f64,
-    pub cv_rmse_m: f64,
+    pub cv_mae_m: Option<f64>,
+    pub cv_rmse_m: Option<f64>,
     /// Share of held-out wells inside the ±1.96 sd band.
-    pub cv_cover_95: f64,
+    pub cv_cover_95: Option<f64>,
 }
 
 /// A reference grid stored in the package (same tiled format as `dem.bin`, one level).
@@ -996,6 +997,58 @@ pub struct Meta {
     /// `ingest bake`). Absent in packages built before M4.
     #[serde(default)]
     pub surfaces: Vec<SurfaceInfo>,
+    /// How the bedrock column is assembled from the baked surfaces (M5).
+    #[serde(default)]
+    pub column_model: Option<ColumnInfo>,
+    /// The sand-and-gravel probability model for the glacial sediments (M5).
+    #[serde(default)]
+    pub texture_model: Option<TextureInfo>,
+}
+
+/// Parameters of the 3D indicator model for P(sand and gravel), refitted by
+/// the app from the package's logs (`engine::texture`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextureInfo {
+    /// Horizontal metres equivalent to one vertical metre.
+    pub ratio: f64,
+    /// Down-hole indicator variogram range, metres.
+    pub vertical_range_m: f64,
+    /// Same-elevation indicator variogram (used in the scaled 3D metric).
+    pub family: String,
+    pub nugget: f64,
+    pub psill: f64,
+    pub range_m: f64,
+    /// Calibration: predictions pulled towards the overall proportion by this factor.
+    pub shrink: f64,
+    pub samples: usize,
+    /// Blocked cross-validation (5 km blocks of wells held out).
+    pub cv_brier: f64,
+    pub cv_skill: f64,
+    pub cv_accuracy: f64,
+}
+
+/// The bedrock column as a layer cake: the reference unit's top (surface
+/// `column_ref`) and each unit's thickness (surfaces `thickness:<unit>`);
+/// tops above the reference add thicknesses going up, tops below subtract
+/// them going down; the bedrock surface then cuts the cake.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ColumnInfo {
+    /// Column unit id of the reference surface.
+    pub reference: String,
+    /// Per column unit: factor applied to the variance of its top (from an
+    /// inner blocked cross-validation; 1 = uncalibrated).
+    pub var_scale: Vec<f64>,
+    /// Blocked cross-validation of each unit's top where it is buried.
+    pub unit_cv: Vec<UnitCv>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnitCv {
+    pub unit: String,
+    pub n: usize,
+    pub rmse_m: Option<f64>,
+    /// Share of held-out tops inside the calibrated 95% band.
+    pub cover_95: Option<f64>,
 }
 
 impl Meta {
@@ -1297,6 +1350,8 @@ mod tests {
             reference_checks: vec![],
             notes: vec![],
             surfaces: vec![],
+            column_model: None,
+            texture_model: None,
         };
         let s = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<Meta>(&s).unwrap(), m);

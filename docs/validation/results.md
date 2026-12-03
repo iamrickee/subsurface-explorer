@@ -61,8 +61,8 @@ Models fitted to all 10888 tops, checked at the 5075 wells that end in sediment.
 
 ### Baked 100 m grids (533 × 562 cells)
 
-- depth below ground with ordinary kriging (24 wells): fitted and baked in 0.29 s; bedrock above the ground in 0 of 288783 cells (0.00%); 0 cells fell back to the local mean.
-- elevation with ordinary kriging (24 wells): fitted and baked in 0.29 s; bedrock above the ground in 28462 of 288783 cells (9.86%); 0 cells fell back to the local mean.
+- depth below ground with ordinary kriging (24 wells): fitted and baked in 0.31 s; bedrock above the ground in 0 of 288783 cells (0.00%); 0 cells fell back to the local mean.
+- elevation with ordinary kriging (24 wells): fitted and baked in 0.31 s; bedrock above the ground in 28462 of 288783 cells (9.86%); 0 cells fell back to the local mean.
 
 ### Prairie du Chien Group thickness (5 km blocks)
 
@@ -78,7 +78,126 @@ Models fitted to all 10888 tops, checked at the 5075 wells that end in sediment.
 
 Observed thickness: mean 48.6 m, standard deviation 26.3 m.
 
-_Dakota validated in 7 s._
+### Using the "bedrock is deeper than here" wells (5 km blocks; tops and constraints held out together)
+
+| Model | Held-out tops: RMSE (m) | MAE (m) | Bias (m) | In 95% band | Held-out constraints violated | Constraints used |
+|---|---|---|---|---|---|---|
+| IDW, tops only | 19.27 | 13.53 | -0.37 | – | 26.2% of 5075 | – |
+| Kriging, tops only | 18.00 | 12.95 | -0.58 | 93% | 20.9% of 5075 | – |
+| Kriging + constraints where P(violated) ≥ 5% | 18.30 | 13.34 | -2.38 | 93% | 15.2% of 5075 | 2132 per fold |
+| Kriging + constraints where P(violated) ≥ 25% | 18.30 | 13.34 | -2.26 | 93% | 15.3% of 5075 | 1307 per fold |
+| Kriging + constraints where P(violated) ≥ 50% | 18.15 | 13.24 | -1.86 | 93% | 15.9% of 5075 | 609 per fold |
+
+### Bedrock column (5 km blocks, the same blocks held out for every dataset)
+
+Reference surface: top of the Jordan Sandstone (3537 observations). Units, top to bottom:
+
+| Unit | Covered tops | Thickness observations (absent) | Notes |
+|---|---|---|---|
+| Cretaceous (kret) | 0 | 35 (0) | includes eroded thicknesses (lower bounds) |
+| Galena Group (ogal) | 0 | 35 (35) |  |
+| Decorah Shale (odcr) | 26 | 66 (40) |  |
+| Platteville and Glenwood Formations (opgw) | 209 | 251 (69) |  |
+| St. Peter Sandstone (ostp) | 1152 | 718 (84) |  |
+| Prairie du Chien Group (opdc) | 2441 | 927 (22) |  |
+| Jordan Sandstone (cjdn) | 3537 | 651 (27) | reference surface |
+| St. Lawrence Formation (cstl) | 725 | 431 (53) |  |
+| Tunnel City Group (ctcg) | 460 | 97 (13) |  |
+| Wonewoc Sandstone (cwoc) | 130 | 96 (2) |  |
+| Eau Claire Formation (cecr) | 116 | 72 (3) |  |
+| Mt. Simon Sandstone (cmts) | 82 | 39 (1) |  |
+| Precambrian (pc) | 40 | 0 (0) | bottom unit (no base) |
+
+**Formation tops at held-out wells** (covered tops, the undisturbed layer cake): RMSE in metres. For kriging, the share inside its 95% band and the MSSE, first with the raw variances (reference and thickness errors treated as independent), then calibrated by an inner cross-validation on the training folds only.
+
+| Unit | n | Nearest well | IDW | Kriging | In 95% band, raw → calibrated | MSSE, raw → calibrated |
+|---|---|---|---|---|---|---|
+| Decorah Shale | 26 | 20.18 | 15.62 | 11.89 | 100% → 100% | 0.24 → 0.39 |
+| Platteville and Glenwood Formations | 209 | 14.67 | 5.16 | 5.07 | 100% → 91% | 0.08 → 1.13 |
+| St. Peter Sandstone | 1152 | 14.39 | 7.30 | 5.33 | 100% → 95% | 0.09 → 0.90 |
+| Prairie du Chien Group | 2441 | 16.97 | 9.44 | 7.61 | 100% → 95% | 0.19 → 0.92 |
+| Jordan Sandstone | 3537 | 16.81 | 14.79 | 11.46 | 95% → 95% | 0.93 → 0.93 |
+| St. Lawrence Formation | 725 | 26.18 | 25.20 | 17.28 | 87% → 90% | 1.76 → 1.39 |
+| Tunnel City Group | 460 | 29.44 | 28.80 | 20.37 | 83% → 86% | 2.15 → 1.59 |
+| Wonewoc Sandstone | 130 | 22.54 | 23.82 | 25.20 | 79% → 92% | 2.23 → 0.93 |
+| Eau Claire Formation | 116 | 26.05 | 20.16 | 30.52 | 75% → 85% | 2.94 → 1.43 |
+| Mt. Simon Sandstone | 82 | 26.70 | 20.32 | 30.40 | 79% → 85% | 2.81 → 1.11 |
+| Precambrian | 40 | 30.78 | 21.55 | 29.79 | 80% → 90% | 3.35 → 0.99 |
+
+All formation tops pooled: RMSE 18.74 m (nearest well), 15.27 m (IDW), 12.34 m (kriging).
+Kriging's 95% bands hold 94% of held-out formation tops (pooled).
+
+**Which unit is at each logged bedrock interval** of held-out wells (26228 intervals in geologist-interpreted logs):
+
+| Method | Right unit | Wrong: put in the glacial drift | Wrong: another formation |
+|---|---|---|---|
+| nearest well | 59.7% | 18.2% | 22.1% |
+| IDW (power 2, 12 wells) | 65.8% | 18.6% | 15.7% |
+| ordinary kriging (24 wells) | 67.2% | 18.7% | 14.1% |
+| ordinary kriging (24 wells), bedrock with constraints | 65.1% | 21.3% | 13.6% |
+
+Per unit (kriging): share of that unit's logged intervals the model assigns to it.
+
+| Unit | Intervals | Right |
+|---|---|---|
+| Cretaceous | 41 | 0% |
+| Galena Group | 47 | 0% |
+| Decorah Shale | 296 | 35% |
+| Platteville and Glenwood Formations | 2265 | 31% |
+| St. Peter Sandstone | 4954 | 63% |
+| Prairie du Chien Group | 11351 | 76% |
+| Jordan Sandstone | 4690 | 80% |
+| St. Lawrence Formation | 836 | 54% |
+| Tunnel City Group | 950 | 54% |
+| Wonewoc Sandstone | 223 | 35% |
+| Eau Claire Formation | 323 | 28% |
+| Mt. Simon Sandstone | 194 | 63% |
+| Precambrian | 58 | 91% |
+
+The county atlas formation-top surfaces (MGS) at the same covered tops, for context only (they were drawn from these wells plus other data):
+
+| Unit | n | RMSE (m) | Bias (m) |
+|---|---|---|---|
+| Eau Claire Formation | 54 | 6.15 | -1.90 |
+| Jordan Sandstone | 1861 | 3.33 | -0.33 |
+| Mt. Simon Sandstone | 45 | 8.47 | -5.99 |
+| St. Lawrence Formation | 254 | 4.50 | -1.12 |
+| Tunnel City Group | 185 | 5.60 | -2.81 |
+| Wonewoc Sandstone | 61 | 4.87 | -1.84 |
+| Platteville and Glenwood Formations | 102 | 2.71 | -1.19 |
+| Prairie du Chien Group | 1117 | 4.13 | 0.47 |
+| St. Peter Sandstone | 474 | 3.88 | 0.21 |
+
+### Sand and gravel in the glacial sediments (5 km blocks of wells held out)
+
+253549 samples every 2 m down coarse (sand, gravel) and fine (clay, silt, till) log intervals; 50% coarse.
+Indicator variograms: down-hole range 46.7 m, between wells at the same elevation 7774 m, so one metre vertically counts as 166 m horizontally.
+
+| Method | Brier score (lower is better) | Skill vs the overall proportion | Right at P ≥ 0.5 |
+|---|---|---|---|
+| overall proportion | 0.2578 | +0.0% | 41.2% |
+| nearest sample | 0.3256 | -26.3% | 67.4% |
+| IDW (24 samples, 3D) | 0.1987 | +22.9% | 70.6% |
+| IDW (24 samples, 3D), calibrated (λ ≈ 0.65) | 0.1941 | +24.7% | 70.2% |
+| indicator kriging (24 samples, 3D) | 0.1959 | +24.0% | 70.9% |
+| indicator kriging (24 samples, 3D), calibrated (λ ≈ 0.66) | 0.1926 | +25.3% | 70.5% |
+
+Calibration: held-out samples grouped by predicted P(sand and gravel), before and after calibration.
+
+| Predicted | Raw: mean prediction → observed | Calibrated: mean prediction → observed | Samples (calibrated) |
+|---|---|---|---|
+| 0.0–0.1 | 0.02 → 0.12 | – | 0 |
+| 0.1–0.2 | 0.15 → 0.24 | 0.16 → 0.12 | 16327 |
+| 0.2–0.3 | 0.25 → 0.36 | 0.26 → 0.17 | 44276 |
+| 0.3–0.4 | 0.35 → 0.40 | 0.35 → 0.35 | 29517 |
+| 0.4–0.5 | 0.45 → 0.49 | 0.45 → 0.46 | 36471 |
+| 0.5–0.6 | 0.55 → 0.56 | 0.55 → 0.56 | 35051 |
+| 0.6–0.7 | 0.65 → 0.61 | 0.65 → 0.64 | 31140 |
+| 0.7–0.8 | 0.75 → 0.66 | 0.76 → 0.78 | 38131 |
+| 0.8–0.9 | 0.85 → 0.72 | 0.83 → 0.86 | 22636 |
+| 0.9–1.0 | 0.98 → 0.86 | – | 0 |
+
+_Dakota validated in 16 s._
 
 ## Otter Tail County
 
@@ -139,7 +258,80 @@ Models fitted to all 69 tops, checked at the 15375 wells that end in sediment. A
 
 ### Baked 100 m grids (937 × 765 cells)
 
-- depth below ground with ordinary kriging (24 wells): fitted and baked in 0.46 s; bedrock above the ground in 0 of 716805 cells (0.00%); 0 cells fell back to the local mean.
-- elevation with ordinary kriging (24 wells): fitted and baked in 0.56 s; bedrock above the ground in 0 of 716805 cells (0.00%); 0 cells fell back to the local mean.
+- depth below ground with ordinary kriging (24 wells): fitted and baked in 0.44 s; bedrock above the ground in 0 of 716805 cells (0.00%); 0 cells fell back to the local mean.
+- elevation with ordinary kriging (24 wells): fitted and baked in 0.58 s; bedrock above the ground in 0 of 716805 cells (0.00%); 0 cells fell back to the local mean.
 
-_Otter Tail validated in 1 s._
+### Using the "bedrock is deeper than here" wells (5 km blocks; tops and constraints held out together)
+
+| Model | Held-out tops: RMSE (m) | MAE (m) | Bias (m) | In 95% band | Held-out constraints violated | Constraints used |
+|---|---|---|---|---|---|---|
+| IDW, tops only | 21.35 | 15.83 | 4.02 | – | 1.7% of 15375 | – |
+| Kriging, tops only | 22.88 | 16.51 | 2.18 | 84% | 1.4% of 15375 | – |
+| Kriging + constraints where P(violated) ≥ 5% | 22.23 | 15.99 | -4.23 | 75% | 0.5% of 15375 | 791 per fold |
+| Kriging + constraints where P(violated) ≥ 25% | 22.69 | 16.23 | -9.03 | 72% | 0.4% of 15375 | 294 per fold |
+| Kriging + constraints where P(violated) ≥ 50% | 24.06 | 18.27 | -12.36 | 72% | 0.4% of 15375 | 154 per fold |
+
+### Bedrock column (5 km blocks, the same blocks held out for every dataset)
+
+Reference surface: top of the Precambrian (29 observations). Units, top to bottom:
+
+| Unit | Covered tops | Thickness observations (absent) | Notes |
+|---|---|---|---|
+| Cretaceous (kret) | 0 | 1 (0) | includes eroded thicknesses (lower bounds) |
+| Precambrian (pc) | 1 | 0 (0) | reference surface |
+
+**Formation tops at held-out wells** (covered tops, the undisturbed layer cake): RMSE in metres. For kriging, the share inside its 95% band and the MSSE, first with the raw variances (reference and thickness errors treated as independent), then calibrated by an inner cross-validation on the training folds only.
+
+| Unit | n | Nearest well | IDW | Kriging | In 95% band, raw → calibrated | MSSE, raw → calibrated |
+|---|---|---|---|---|---|---|
+| Precambrian | 1 | 7.18 | 38.89 | 92.05 | 0% → 0% | 21.89 → 21.89 |
+
+All formation tops pooled: RMSE 7.18 m (nearest well), 38.89 m (IDW), 92.05 m (kriging).
+Kriging's 95% bands hold 0% of held-out formation tops (pooled).
+
+**Which unit is at each logged bedrock interval** of held-out wells (95 intervals in geologist-interpreted logs):
+
+| Method | Right unit | Wrong: put in the glacial drift | Wrong: another formation |
+|---|---|---|---|
+| nearest well | 61.1% | 23.2% | 15.8% |
+| IDW (power 2, 12 wells) | 65.3% | 22.1% | 12.6% |
+| ordinary kriging (24 wells) | 43.2% | 25.3% | 31.6% |
+| ordinary kriging (24 wells), bedrock with constraints | 43.2% | 30.5% | 26.3% |
+
+Per unit (kriging): share of that unit's logged intervals the model assigns to it.
+
+| Unit | Intervals | Right |
+|---|---|---|
+| Cretaceous | 18 | 0% |
+| Precambrian | 77 | 53% |
+
+### Sand and gravel in the glacial sediments (5 km blocks of wells held out)
+
+260265 samples every 2 m down coarse (sand, gravel) and fine (clay, silt, till) log intervals; 41% coarse.
+Indicator variograms: down-hole range 12.4 m, between wells at the same elevation 6338 m, so one metre vertically counts as 510 m horizontally.
+
+| Method | Brier score (lower is better) | Skill vs the overall proportion | Right at P ≥ 0.5 |
+|---|---|---|---|
+| overall proportion | 0.2419 | +0.0% | 59.1% |
+| nearest sample | 0.3791 | -56.7% | 62.1% |
+| IDW (24 samples, 3D) | 0.2224 | +8.1% | 66.9% |
+| IDW (24 samples, 3D), calibrated (λ ≈ 0.57) | 0.2113 | +12.6% | 67.2% |
+| indicator kriging (24 samples, 3D) | 0.2198 | +9.1% | 67.1% |
+| indicator kriging (24 samples, 3D), calibrated (λ ≈ 0.59) | 0.2106 | +12.9% | 67.5% |
+
+Calibration: held-out samples grouped by predicted P(sand and gravel), before and after calibration.
+
+| Predicted | Raw: mean prediction → observed | Calibrated: mean prediction → observed | Samples (calibrated) |
+|---|---|---|---|
+| 0.0–0.1 | 0.04 → 0.18 | – | 0 |
+| 0.1–0.2 | 0.15 → 0.24 | 0.18 → 0.16 | 23780 |
+| 0.2–0.3 | 0.25 → 0.31 | 0.25 → 0.24 | 54624 |
+| 0.3–0.4 | 0.35 → 0.35 | 0.35 → 0.33 | 54436 |
+| 0.4–0.5 | 0.45 → 0.41 | 0.45 → 0.43 | 46949 |
+| 0.5–0.6 | 0.55 → 0.48 | 0.55 → 0.56 | 37858 |
+| 0.6–0.7 | 0.65 → 0.56 | 0.65 → 0.67 | 29905 |
+| 0.7–0.8 | 0.75 → 0.62 | 0.73 → 0.78 | 12713 |
+| 0.8–0.9 | 0.85 → 0.70 | – | 0 |
+| 0.9–1.0 | 0.95 → 0.78 | – | 0 |
+
+_Otter Tail validated in 6 s._

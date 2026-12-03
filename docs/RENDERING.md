@@ -168,6 +168,13 @@ block and fence diagrams (a stretch goal), where it pays off.
 - **Wells:** every logged well within the buffer, projected onto its nearest segment with its
   distance along the line and its signed offset.
 
+**With the full column (M5)** each station also samples 14 more grids: the reference top and 13
+thicknesses. Over 1,419 dragged sections on the integrated GPU, sampling took p50 1.54 ms,
+p95 2.32 ms and p99 3.78 ms; the first, cold section took 17.2 ms. Frames while dragging took
+p50 5.3 ms and p99 11.3 ms, with 4 of 1,420 frames (0.3%) over 16.7 ms. Most of that is
+egui tessellating the 13 formation bands. The sand-and-gravel shading is computed on a
+background thread once the line stops moving, so it never costs a dragging frame.
+
 **Speed.** The benchmark's section phase drags the middle vertex of a three-point line around
 Dakota for 8 s and resamples the section every frame. Results, integrated GPU and RTX 5070
 (1650 × 656 px map, section panel open):

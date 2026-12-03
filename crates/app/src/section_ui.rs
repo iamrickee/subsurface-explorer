@@ -44,6 +44,13 @@ pub struct SectionTool {
     plot_rect: Option<Rect>,
     /// The vertical exaggeration last drawn (auto or manual).
     pub ve_used: f32,
+    /// Use the bedrock surface that also honours wells ending in sediment.
+    pub honour_constraints: bool,
+    /// P(sand and gravel) over the current section, once computed.
+    texture: Option<TexGrid>,
+    /// (section generation, result) of a texture computation in flight.
+    tex_job: Option<(u64, std::sync::mpsc::Receiver<TexGrid>)>,
+    frames_unchanged: u32,
 }
 
 impl Default for SectionTool {
@@ -66,6 +73,10 @@ impl Default for SectionTool {
             shot: None,
             plot_rect: None,
             ve_used: 1.0,
+            honour_constraints: false,
+            texture: None,
+            tex_job: None,
+            frames_unchanged: 0,
         }
     }
 }
@@ -226,9 +237,12 @@ impl SectionTool {
     /// Recompute the section if the line changed.
     pub fn update(&mut self, c: &CountyData) {
         if !self.dirty {
+            self.frames_unchanged = self.frames_unchanged.saturating_add(1);
             return;
         }
         self.dirty = false;
+        self.frames_unchanged = 0;
+        self.texture = None;
         if self.line.len() < 2 {
             self.section = None;
             return;
@@ -248,9 +262,24 @@ impl SectionTool {
             self.buffer_m,
             Sources {
                 dem: sampler,
-                bedrock: c.bedrock.as_ref().map(|(m, s)| (m, s)),
+                bedrock: if self.honour_constraints {
+                    c.bedrock_constrained.as_ref().or(c.bedrock.as_ref())
+                } else {
+                    c.bedrock.as_ref()
+                }
+                .map(|(m, s)| (m, s)),
                 fitted_wells: Some(&c.bedrock_wells),
                 wells: &c.logged_xy,
+                column: c.column.as_ref().map(|k| section::ColumnGrids {
+                    reference: k.reference,
+                    reference_top: (&k.reference_top.0, &k.reference_top.1),
+                    thickness: k
+                        .thickness
+                        .iter()
+                        .map(|t| t.as_ref().map(|(m, s)| (m, s)))
+                        .collect(),
+                    var_scale: &k.var_scale,
+                }),
             },
         );
         self.compute_ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -356,6 +385,8 @@ impl SectionTool {
 
     pub fn panel(&mut self, ui: &mut egui::Ui, c: &CountyData, county: &str) {
         self.poll_png(ui.ctx());
+        let ctx = ui.ctx().clone();
+        self.poll_texture(c, &ctx);
         ui.horizontal_wrapped(|ui| {
             ui.strong("Cross-section");
             if let Some(sec) = &self.section {
@@ -376,6 +407,15 @@ impl SectionTool {
                         .suffix(" m"),
                 )
                 .changed()
+            {
+                self.dirty = true;
+            }
+            ui.separator();
+            if c.bedrock_constrained.is_some()
+                && ui
+                    .checkbox(&mut self.honour_constraints, "Honour wells that stop in sediment")
+                    .on_hover_text("Use the bedrock surface that also respects wells that ended in glacial sediment (bedrock must be deeper there). Fewer contradictions with those wells; slightly deeper on average. See docs/VALIDATION.md.")
+                    .changed()
             {
                 self.dirty = true;
             }
@@ -420,7 +460,18 @@ impl SectionTool {
             });
             return;
         };
-        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        // Size from the panel's own edges: a wide toolbar can grow the
+        // available width past the panel (under the side panel).
+        let clip = ui.clip_rect();
+        let size = Vec2::new(
+            (clip.right() - ui.cursor().left())
+                .min(ui.available_width())
+                .max(10.0),
+            (clip.bottom() - ui.cursor().top())
+                .min(ui.available_height())
+                .max(10.0),
+        );
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
         self.plot_rect = Some(rect);
         let layout = Layout::new(
             &sec,
@@ -429,7 +480,14 @@ impl SectionTool {
             if self.ve_auto { None } else { Some(self.ve) },
         );
         self.ve_used = layout.ve;
-        let scene = build_scene(&sec, c, &layout, county);
+        let scene = build_scene(
+            &sec,
+            c,
+            &layout,
+            county,
+            self.honour_constraints,
+            self.texture.as_ref(),
+        );
         let painter = ui.painter_at(rect);
         paint(&painter, rect.min, &scene);
 
@@ -440,7 +498,7 @@ impl SectionTool {
             if local.x >= layout.left && local.x <= layout.left + layout.w {
                 let s = layout.s_of(local.x);
                 self.hover_s = Some(s);
-                let st = sec.stations[station_at(&sec, s)];
+                let ks = station_at(&sec, s);
                 let z = layout.z_of(local.y);
                 painter.line_segment(
                     [
@@ -452,7 +510,7 @@ impl SectionTool {
                 let well = hit_well(&sec, c, &layout, local);
                 resp.on_hover_ui_at_pointer(|ui| match well {
                     Some(w) => well_tooltip(ui, c, &sec.wells[w]),
-                    None => point_tooltip(ui, &st, z),
+                    None => point_tooltip(ui, &sec, ks, c, self.texture.as_ref(), z),
                 });
             }
         }
@@ -478,7 +536,14 @@ impl SectionTool {
             size,
             if self.ve_auto { None } else { Some(self.ve) },
         );
-        let scene = build_scene(sec, c, &layout, county);
+        let scene = build_scene(
+            sec,
+            c,
+            &layout,
+            county,
+            self.honour_constraints,
+            self.texture.as_ref(),
+        );
         let svg = to_svg(&scene, size);
         write_export(path, svg.as_bytes()).map_err(|e| e.to_string())
     }
@@ -504,6 +569,11 @@ impl SectionTool {
     /// The last export's status line, if any.
     pub fn message(&self) -> Option<&str> {
         self.message.as_deref()
+    }
+
+    /// A sediment texture is expected but not computed yet.
+    pub fn texture_pending(&self, c: &CountyData) -> bool {
+        c.texture.is_some() && self.section.is_some() && self.texture.is_none()
     }
 
     pub fn png_pending(&self) -> bool {
@@ -711,7 +781,16 @@ fn runs(n: usize, ok: impl Fn(usize) -> bool) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-fn build_scene(sec: &Section, c: &CountyData, l: &Layout, county: &str) -> Vec<Prim> {
+fn build_scene(
+    sec: &Section,
+    c: &CountyData,
+    l: &Layout,
+    county: &str,
+    constrained: bool,
+    tex: Option<&TexGrid>,
+) -> Vec<Prim> {
+    // Drawn once, in the first run of stations (sections rarely have gaps).
+    let mut tex = tex;
     let mut sc = Vec::new();
     let st = &sec.stations;
     let n = st.len();
@@ -732,6 +811,7 @@ fn build_scene(sec: &Section, c: &CountyData, l: &Layout, county: &str) -> Vec<P
         stroke: None,
     });
     let has_bedrock = st.iter().any(|s| s.depth.is_finite());
+    let mut labels: Vec<Rect> = Vec::new();
     for r in runs(n, |k| st[k].ground.is_finite()) {
         let xs: Vec<f32> = r.clone().map(|k| l.x(st[k].s)).collect();
         let ground: Vec<f32> = r
@@ -749,12 +829,18 @@ fn build_scene(sec: &Section, c: &CountyData, l: &Layout, county: &str) -> Vec<P
                 bot: rock.clone(),
                 fill: SEDIMENT,
             });
+            if let Some(t) = tex.take() {
+                texture_prims(&mut sc, t, l);
+            }
             sc.push(Prim::Strip {
                 xs: xs.clone(),
                 top: rock.clone(),
                 bot: vec![bottom; xs.len()],
                 fill: BEDROCK,
             });
+            if sec.units > 0 {
+                column_bands(&mut sc, &mut labels, sec, c, l, r.clone(), &xs);
+            }
             // 95 % band of the bedrock surface (never above the ground).
             let up: Vec<f32> = r
                 .clone()
@@ -844,7 +930,15 @@ fn build_scene(sec: &Section, c: &CountyData, l: &Layout, county: &str) -> Vec<P
             if y1 - y0 < 0.3 {
                 continue;
             }
-            let col = material_colour(Material::from_u8(c.intervals.material[k]));
+            let m = Material::from_u8(c.intervals.material[k]);
+            let u = c.intervals.unit[k] as usize;
+            // Bedrock intervals in the formation's colour, so logs can be read
+            // against the modelled bands.
+            let col = if m == Some(Material::Bedrock) && u < c.meta.column.len() {
+                unit_colour(&c.meta.column[u].id)
+            } else {
+                material_colour(m)
+            };
             sc.push(Prim::Rect {
                 rect: Rect::from_min_max(Pos2::new(x - 2.5, y0), Pos2::new(x + 2.5, y1)),
                 fill: Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
@@ -946,9 +1040,10 @@ fn build_scene(sec: &Section, c: &CountyData, l: &Layout, county: &str) -> Vec<P
     sc.push(Prim::Text {
         pos: Pos2::new(l.left, 4.0),
         text: format!(
-            "{county} County · {:.1} km · vertical exaggeration {:.0}× · bedrock: ordinary kriging, 95% band",
+            "{county} County · {:.1} km · vertical exaggeration {:.0}× · bedrock: ordinary kriging, 95% band{}",
             l.length / 1000.0,
-            l.ve
+            l.ve,
+            if constrained { ", honouring wells that stop in sediment" } else { "" }
         ),
         size: 12.0,
         color: Color32::from_gray(20),
@@ -1179,7 +1274,19 @@ fn hit_well(sec: &Section, c: &CountyData, l: &Layout, p: Vec2) -> Option<usize>
     best.map(|b| b.0)
 }
 
-fn point_tooltip(ui: &mut egui::Ui, st: &section::Station, z: f64) {
+fn point_tooltip(
+    ui: &mut egui::Ui,
+    sec: &Section,
+    k: usize,
+    c: &CountyData,
+    tex: Option<&TexGrid>,
+    z: f64,
+) {
+    let st = &sec.stations[k];
+    // Which formation, if the column is modelled.
+    let unit = (sec.units > 0 && st.depth.is_finite())
+        .then(|| engine::column::unit_at(&sec.tops_at(k), f64::from(st.bedrock()), z))
+        .flatten();
     ui.label(format!(
         "{:.2} km along the line · elevation {z:.0} m",
         st.s / 1000.0
@@ -1192,7 +1299,16 @@ fn point_tooltip(ui: &mut egui::Ui, st: &section::Station, z: f64) {
     let what = if z > g {
         "Above ground".to_string()
     } else if st.depth.is_finite() && z > f64::from(st.bedrock()) {
-        format!("Glacial sediment (modelled), {:.0} m below ground", g - z)
+        match tex.and_then(|t| t.at(st.s, z)) {
+            Some(p) => format!(
+                "Glacial sediment, {:.0} m below ground: {:.0}% chance of sand and gravel",
+                g - z,
+                p * 100.0
+            ),
+            None => format!("Glacial sediment (modelled), {:.0} m below ground", g - z),
+        }
+    } else if let Some(u) = unit {
+        format!("{}, {:.0} m below ground", c.meta.column[u].name, g - z)
     } else if st.depth.is_finite() {
         format!("Bedrock, {:.0} m below ground", g - z)
     } else {
@@ -1208,6 +1324,25 @@ fn point_tooltip(ui: &mut egui::Ui, st: &section::Station, z: f64) {
             st.bedrock() - 1.96 * st.sd,
             (st.bedrock() + 1.96 * st.sd).min(st.ground)
         ));
+    }
+    if let Some(u) = unit {
+        let tops = sec.tops_at(k);
+        let t = tops[u];
+        let b = f64::from(st.bedrock());
+        if u > 0 && t.mean < b {
+            ui.label(format!(
+                "Top of the {} {:.0} m, 95% range {:.0}–{:.0} m",
+                c.meta.column[u].name,
+                t.mean,
+                t.mean - 1.96 * t.var.sqrt(),
+                (t.mean + 1.96 * t.var.sqrt()).min(b)
+            ));
+        } else {
+            ui.label(format!(
+                "The {} reaches the bedrock surface here",
+                c.meta.column[u].name
+            ));
+        }
     }
     if st.nearest_well.is_finite() {
         ui.label(format!(
@@ -1255,17 +1390,48 @@ fn well_tooltip(ui: &mut egui::Ui, c: &CountyData, pw: &section::ProjectedWell) 
 }
 
 /// Legend for the side panel.
-pub fn legend(ui: &mut egui::Ui) {
+pub fn legend(ui: &mut egui::Ui, c: Option<&CountyData>) {
     let item = |ui: &mut egui::Ui, c: Color32, t: &str| {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 10.0), Sense::hover());
             ui.painter().rect_filled(r, 1.0, c);
-            ui.small(t);
+            // Truncated: a long name must not widen the fixed-width side panel.
+            ui.add(egui::Label::new(egui::RichText::new(t).small()).truncate());
         });
     };
     ui.strong("Cross-section");
-    item(ui, SEDIMENT, "Glacial sediment (modelled)");
-    item(ui, BEDROCK, "Bedrock (modelled top, 95% band)");
+    if c.is_some_and(|c| c.texture.is_some()) {
+        ui.small("Glacial sediment: chance of sand and gravel");
+        let (r, _) = ui.allocate_exact_size(Vec2::new(150.0, 9.0), Sense::hover());
+        for k in 0..30 {
+            let t = k as f32 / 30.0;
+            let x0 = r.left() + r.width() * t;
+            ui.painter().rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(x0, r.top()),
+                    Pos2::new(x0 + r.width() / 30.0 + 0.5, r.bottom()),
+                ),
+                0.0,
+                texture_colour(t + 1.0 / 60.0),
+            );
+        }
+        ui.horizontal(|ui| {
+            ui.small("clay, till");
+            ui.add_space(70.0);
+            ui.small("sand, gravel");
+        });
+    } else {
+        item(ui, SEDIMENT, "Glacial sediment (modelled)");
+    }
+    item(
+        ui,
+        BEDROCK,
+        if c.is_some_and(|c| c.column.is_some()) {
+            "Bedrock surface (modelled, with its 95% band)"
+        } else {
+            "Bedrock (modelled top, 95% band)"
+        },
+    );
     ui.small("Well logs:");
     item(
         ui,
@@ -1286,6 +1452,14 @@ pub fn legend(ui: &mut egui::Ui) {
     item(ui, material_colour(Some(Material::Fill)), "Fill");
     item(ui, material_colour(Some(Material::Bedrock)), "Bedrock");
     item(ui, material_colour(None), "Not interpreted");
+    if let Some(c) = c
+        && c.column.is_some()
+    {
+        ui.small("Bedrock formations (bands and log colours):");
+        for u in &c.meta.column {
+            item(ui, unit_colour(&u.id), &u.name);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1355,5 +1529,274 @@ mod tests {
         let r = distance_colour(10_000.0);
         assert!(g.g() > g.r() && r.r() > r.g());
         assert_eq!(distance_colour(250.0), distance_colour(50.0));
+    }
+}
+
+/// Colours for the column units, loosely after geological-map conventions
+/// (sandstones yellow-orange, carbonates blue, shales grey-green).
+pub fn unit_colour(id: &str) -> Color32 {
+    match id {
+        "kret" => Color32::from_rgb(150, 196, 120),
+        "jura" => Color32::from_rgb(120, 190, 210),
+        "devo" => Color32::from_rgb(170, 150, 110),
+        "omaq" => Color32::from_rgb(150, 190, 170),
+        "ogal" => Color32::from_rgb(140, 176, 222),
+        "odcr" => Color32::from_rgb(132, 150, 150),
+        "opgw" => Color32::from_rgb(160, 184, 232),
+        "ostp" => Color32::from_rgb(246, 228, 150),
+        "opdc" => Color32::from_rgb(118, 158, 206),
+        "cjdn" => Color32::from_rgb(244, 196, 120),
+        "cstl" => Color32::from_rgb(204, 184, 160),
+        "ctcg" => Color32::from_rgb(160, 186, 130),
+        "cwoc" => Color32::from_rgb(240, 210, 160),
+        "cecr" => Color32::from_rgb(190, 168, 150),
+        "cmts" => Color32::from_rgb(232, 182, 132),
+        "pc" => Color32::from_rgb(212, 136, 146),
+        _ => Color32::from_rgb(200, 180, 170),
+    }
+}
+
+/// The bedrock column under the bedrock surface: one band per unit between
+/// its visible (eroded) top and its base, labelled where it is tall enough.
+fn column_bands(
+    sc: &mut Vec<Prim>,
+    labels: &mut Vec<Rect>,
+    sec: &Section,
+    c: &CountyData,
+    l: &Layout,
+    r: std::ops::Range<usize>,
+    xs: &[f32],
+) {
+    let n = sec.units;
+    let st = &sec.stations;
+    let bottom = l.top + l.h;
+    for u in 0..n {
+        let (mut top, mut bot) = (Vec::with_capacity(xs.len()), Vec::with_capacity(xs.len()));
+        let mut best: Option<(f32, usize)> = None;
+        for (i, k) in r.clone().enumerate() {
+            let b = f64::from(st[k].bedrock());
+            let cake_top = f64::from(sec.tops[k * n + u]);
+            let t = if u == 0 { b } else { cake_top.min(b) };
+            let base = if u + 1 < n {
+                f64::from(sec.tops[k * n + u + 1]).min(t)
+            } else {
+                f64::NEG_INFINITY
+            };
+            let yt = l.clamp_y(l.y(t));
+            let yb = if base.is_finite() {
+                l.clamp_y(l.y(base))
+            } else {
+                bottom
+            };
+            top.push(yt);
+            bot.push(yb.max(yt));
+            let h = yb - yt;
+            if h > best.map_or(0.0, |b| b.0) {
+                best = Some((h, i));
+            }
+        }
+        sc.push(Prim::Strip {
+            xs: xs.to_vec(),
+            top: top.clone(),
+            bot: bot.clone(),
+            fill: unit_colour(&c.meta.column[u].id),
+        });
+        // Label where the band is tallest, unless it would overlap another label.
+        let name = &c.meta.column[u].name;
+        let half_w = 2.9 * name.len() as f32;
+        let pos = best.filter(|b| b.0 >= 13.0).map(|(_, i)| {
+            // Kept inside the plot so edge labels aren't clipped.
+            Pos2::new(
+                xs[i].clamp(
+                    l.left + half_w + 2.0,
+                    (l.left + l.w - half_w - 2.0).max(l.left + half_w + 2.0),
+                ),
+                ((top[i] + bot[i]) / 2.0).clamp(l.top + 8.0, l.top + l.h - 8.0),
+            )
+        });
+        let rect = pos.map(|p| Rect::from_center_size(p, Vec2::new(2.0 * half_w, 13.0)));
+        if let (Some(p), Some(rect)) = (pos, rect)
+            && !labels.iter().any(|r| r.intersects(rect))
+        {
+            labels.push(rect);
+            sc.push(Prim::Text {
+                pos: p,
+                text: c.meta.column[u].name.clone(),
+                size: 10.5,
+                color: Color32::from_rgb(40, 30, 25),
+                anchor: Align2::CENTER_CENTER,
+            });
+        }
+    }
+}
+
+// ---------------------------------------------------------------- sediment texture
+
+/// P(sand and gravel) on a grid over the section's glacial sediment.
+#[derive(Clone, Debug)]
+pub struct TexGrid {
+    /// Distance along the line of each column's centre, and half a column's width.
+    cols: Vec<f64>,
+    half_ds: f64,
+    z0: f64,
+    dz: f64,
+    rows: usize,
+    /// `cols × rows`, column-major; NaN outside the sediment.
+    p: Vec<f32>,
+}
+
+impl TexGrid {
+    fn at(&self, s: f64, z: f64) -> Option<f32> {
+        if self.cols.is_empty() {
+            return None;
+        }
+        let c = self
+            .cols
+            .iter()
+            .enumerate()
+            .min_by(|a, b| (a.1 - s).abs().total_cmp(&(b.1 - s).abs()))?
+            .0;
+        let r = ((z - self.z0) / self.dz).floor();
+        if r < 0.0 || r as usize >= self.rows {
+            return None;
+        }
+        let v = self.p[c * self.rows + r as usize];
+        (!v.is_nan()).then_some(v)
+    }
+}
+
+const COLS: usize = 220;
+const ROWS: usize = 140;
+
+/// Evaluate the texture model over the sediment of a section (parallel).
+fn texture_grid(sec: &Section, m: &engine::texture::TextureModel) -> TexGrid {
+    let st = &sec.stations;
+    let n = st.len();
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for s in st {
+        if s.ground.is_finite() && s.depth.is_finite() {
+            hi = hi.max(f64::from(s.ground));
+            lo = lo.min(f64::from(s.bedrock()));
+        }
+    }
+    if n < 2 || hi <= lo {
+        return TexGrid {
+            cols: vec![],
+            half_ds: 0.0,
+            z0: 0.0,
+            dz: 1.0,
+            rows: 0,
+            p: vec![],
+        };
+    }
+    let cols = COLS.min(n);
+    let dz = ((hi - lo) / ROWS as f64).max(1.0);
+    let rows = ((hi - lo) / dz).ceil() as usize;
+    let idx: Vec<usize> = (0..cols).map(|c| c * (n - 1) / (cols - 1).max(1)).collect();
+    let p = engine::cv::par_map(cols, |c| {
+        let s = st[idx[c]];
+        (0..rows)
+            .map(|r| {
+                let z = lo + (r as f64 + 0.5) * dz;
+                if s.ground.is_finite()
+                    && s.depth.is_finite()
+                    && z < f64::from(s.ground)
+                    && z > f64::from(s.bedrock())
+                {
+                    m.p_coarse([s.p[0], s.p[1], z]) as f32
+                } else {
+                    f32::NAN
+                }
+            })
+            .collect::<Vec<f32>>()
+    });
+    TexGrid {
+        cols: idx.iter().map(|&k| st[k].s).collect(),
+        half_ds: sec.length / cols as f64 / 2.0,
+        z0: lo,
+        dz,
+        rows,
+        p: p.into_iter().flatten().collect(),
+    }
+}
+
+/// Clay-and-till green-grey to sand-and-gravel yellow.
+fn texture_colour(p: f32) -> Color32 {
+    let t = p.clamp(0.0, 1.0);
+    let (a, b) = ([150.0, 166.0, 140.0], [240.0, 206.0, 104.0]);
+    Color32::from_rgb(
+        (a[0] + (b[0] - a[0]) * t) as u8,
+        (a[1] + (b[1] - a[1]) * t) as u8,
+        (a[2] + (b[2] - a[2]) * t) as u8,
+    )
+}
+
+/// Texture cells as rectangles, merging vertical runs of similar probability.
+fn texture_prims(sc: &mut Vec<Prim>, g: &TexGrid, l: &Layout) {
+    for (c, &s) in g.cols.iter().enumerate() {
+        let (x0, x1) = (l.x(s - g.half_ds), l.x(s + g.half_ds) + 0.5);
+        let mut r = 0;
+        while r < g.rows {
+            let v = g.p[c * g.rows + r];
+            if v.is_nan() {
+                r += 1;
+                continue;
+            }
+            let q = (v * 20.0).round();
+            let mut e = r + 1;
+            while e < g.rows {
+                let w = g.p[c * g.rows + e];
+                if w.is_nan() || (w * 20.0).round() != q {
+                    break;
+                }
+                e += 1;
+            }
+            let (zt, zb) = (g.z0 + e as f64 * g.dz, g.z0 + r as f64 * g.dz);
+            sc.push(Prim::Rect {
+                rect: Rect::from_min_max(
+                    Pos2::new(x0, l.clamp_y(l.y(zt))),
+                    Pos2::new(x1, l.clamp_y(l.y(zb)) + 0.5),
+                ),
+                fill: texture_colour(q / 20.0),
+                stroke: None,
+            });
+            r = e;
+        }
+    }
+}
+
+impl SectionTool {
+    /// Start or collect the sediment-texture computation for the current
+    /// section. It runs on a background thread once the line has stopped
+    /// changing, so dragging stays smooth.
+    fn poll_texture(&mut self, c: &CountyData, ctx: &egui::Context) {
+        if let Some((g, rx)) = &self.tex_job
+            && let Ok(grid) = rx.try_recv()
+        {
+            if *g == self.computes {
+                self.texture = Some(grid);
+            }
+            self.tex_job = None;
+        }
+        let dragging = self.drag_vertex.is_some() || self.drag_new;
+        if self.texture.is_none()
+            && self.tex_job.is_none()
+            && !dragging
+            && self.frames_unchanged >= 3
+            && let (Some(sec), Some(model)) = (&self.section, &c.texture)
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (sec, model, ctx) = (sec.clone(), model.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(texture_grid(&sec, &model));
+                ctx.request_repaint();
+            });
+            self.tex_job = Some((self.computes, rx));
+        }
+        if self.tex_job.is_some()
+            || (self.texture.is_none() && c.texture.is_some() && self.section.is_some())
+        {
+            ctx.request_repaint();
+        }
     }
 }

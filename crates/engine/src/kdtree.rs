@@ -3,14 +3,14 @@
 //! so one tree serves many threads.
 
 #[derive(Clone, Debug)]
-pub struct KdTree {
-    pts: Vec<[f64; 2]>,
+pub struct KdTree<const D: usize = 2> {
+    pts: Vec<[f64; D]>,
     /// Point indices in tree order: node `m` of a slice is its median.
     idx: Vec<u32>,
 }
 
-impl KdTree {
-    pub fn new(pts: &[[f64; 2]]) -> Self {
+impl<const D: usize> KdTree<D> {
+    pub fn new(pts: &[[f64; D]]) -> Self {
         let mut idx: Vec<u32> = (0..pts.len() as u32).collect();
         build(pts, &mut idx, 0);
         Self {
@@ -27,12 +27,12 @@ impl KdTree {
         self.pts.is_empty()
     }
 
-    pub fn point(&self, i: usize) -> [f64; 2] {
+    pub fn point(&self, i: usize) -> [f64; D] {
         self.pts[i]
     }
 
     /// The `k` nearest points to `q` as (index, squared distance), nearest first.
-    pub fn nearest(&self, q: [f64; 2], k: usize, out: &mut Vec<(usize, f64)>) {
+    pub fn nearest(&self, q: [f64; D], k: usize, out: &mut Vec<(usize, f64)>) {
         out.clear();
         if k == 0 || self.pts.is_empty() {
             return;
@@ -48,7 +48,7 @@ impl KdTree {
         &self,
         slice: &[u32],
         depth: usize,
-        q: [f64; 2],
+        q: [f64; D],
         k: usize,
         out: &mut Vec<(usize, f64)>,
     ) {
@@ -58,7 +58,7 @@ impl KdTree {
         let m = slice.len() / 2;
         let i = slice[m] as usize;
         let p = self.pts[i];
-        let d2 = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2);
+        let d2: f64 = (0..D).map(|a| (p[a] - q[a]).powi(2)).sum();
         if out.len() < k {
             out.push((i, d2));
         } else {
@@ -67,7 +67,7 @@ impl KdTree {
                 out[w] = (i, d2);
             }
         }
-        let axis = depth % 2;
+        let axis = depth % D;
         let diff = q[axis] - p[axis];
         let (near, far) = if diff < 0.0 {
             (&slice[..m], &slice[m + 1..])
@@ -91,11 +91,11 @@ fn worst(v: &[(usize, f64)]) -> (usize, f64) {
     w
 }
 
-fn build(pts: &[[f64; 2]], idx: &mut [u32], depth: usize) {
+fn build<const D: usize>(pts: &[[f64; D]], idx: &mut [u32], depth: usize) {
     if idx.len() <= 1 {
         return;
     }
-    let axis = depth % 2;
+    let axis = depth % D;
     let m = idx.len() / 2;
     idx.select_nth_unstable_by(m, |&a, &b| {
         pts[a as usize][axis].total_cmp(&pts[b as usize][axis])

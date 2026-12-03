@@ -127,6 +127,19 @@ pub fn run<M: Sync, P: Send + Clone + Default>(
     out
 }
 
+/// Fold of the block containing `p`: the same for every dataset, so wells
+/// held out in one list (e.g. formation tops) are held out in all the others
+/// (thicknesses, bedrock tops, logged intervals) too.
+pub fn block_fold(p: [f64; 2], block: f64, k: usize, seed: u64) -> usize {
+    let (bx, by) = ((p[0] / block).floor() as i64, (p[1] / block).floor() as i64);
+    let mut r = Rng::new(
+        seed ^ (bx as u64).wrapping_mul(0x9E37_79B9)
+            ^ (by as u64).wrapping_mul(0x85EB_CA6B).rotate_left(17),
+    );
+    r.next_u64();
+    (r.next_u64() % k as u64) as usize
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

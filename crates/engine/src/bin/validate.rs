@@ -56,6 +56,7 @@ struct Pkg {
     meta: Meta,
     wells: Wells,
     picks: Picks,
+    intervals: Intervals,
     dir: PathBuf,
 }
 
@@ -70,6 +71,7 @@ fn load(data: &Path, slug: &str) -> Pkg {
         slug: slug.into(),
         wells: Wells::decode(&read(&dir.join("wells.bin"))).expect("wells.bin"),
         picks: Picks::decode(&read(&dir.join("picks.bin"))).expect("picks.bin"),
+        intervals: Intervals::decode(&read(&dir.join("intervals.bin"))).expect("intervals.bin"),
         meta,
         dir,
     }
@@ -318,6 +320,9 @@ struct Report {
     bake: Option<(usize, f64)>,
     thickness_unit: Option<String>,
     thickness: Vec<ThicknessRow>,
+    column: Vec<ColumnRow>,
+    censored_cv: Vec<(String, Metrics, f64, usize)>,
+    texture: Vec<(String, engine::texture::TexScore)>,
 }
 
 fn f(x: f64) -> String {
@@ -676,6 +681,9 @@ fn county(pkg: &Pkg) -> Report {
         println!("\nObserved thickness: mean {mean:.1} m, standard deviation {sd:.1} m.");
         r.thickness_unit = Some("opdc over cjdn".into());
     }
+    censored_report(pkg, &mut r);
+    column_report(pkg, &mut r);
+    texture_report(pkg, &mut r);
     println!(
         "\n_{} validated in {:.0} s._",
         pkg.meta.county,
@@ -710,5 +718,461 @@ fn main() {
         let out = data.join(&pkg.slug).join("validation.json");
         std::fs::write(&out, serde_json::to_vec_pretty(&r).unwrap())
             .expect("writing validation.json");
+    }
+}
+
+// ---------------------------------------------------------------- the bedrock column
+
+#[derive(Serialize, Default)]
+struct ColumnRow {
+    method: String,
+    /// Per unit: (unit id, metrics of cake-top elevation at held-out covered tops).
+    tops: Vec<(String, Metrics)>,
+    /// Same, with the uncalibrated (independence) variances.
+    tops_raw: Vec<(String, Metrics)>,
+    /// Intervals the model put in the glacial drift (bedrock surface too low).
+    in_drift: usize,
+    /// The same two counts with the constrained bedrock surface (kriging only).
+    right_constrained: Option<usize>,
+    in_drift_constrained: Option<usize>,
+    /// Logged bedrock intervals at held-out wells assigned the right unit.
+    accuracy: f64,
+    samples: usize,
+    /// Per unit: (id, intervals, right).
+    per_unit: Vec<(String, usize, usize)>,
+}
+
+fn column_report(pkg: &Pkg, r: &mut Report) {
+    use engine::column::{self, Column};
+    let n = pkg.meta.column.len();
+    let id = |u: usize| pkg.meta.column[u].id.clone();
+    let obs = column::observations(n, &pkg.wells, &pkg.picks, &pkg.intervals);
+    let (btops, bbelow) = bedrock_obs(pkg);
+    println!(
+        "\n### Bedrock column ({} km blocks, the same blocks held out for every dataset)\n",
+        BLOCK_M / 1000.0
+    );
+    println!(
+        "Reference surface: top of the {} ({} observations). Units, top to bottom:\n",
+        pkg.meta.column[obs.reference].name,
+        obs.ref_obs.len()
+    );
+    println!("| Unit | Covered tops | Thickness observations (absent) | Notes |");
+    println!("|---|---|---|---|");
+    for u in 0..n {
+        let t = &obs.thickness[u];
+        let absent = t.iter().filter(|o| o.thickness < column::PRESENT_M).count();
+        let note = if u == obs.reference {
+            "reference surface"
+        } else if u + 1 == n {
+            "bottom unit (no base)"
+        } else if t.is_empty() {
+            "no thickness data: modelled as absent"
+        } else if obs.thickness_eroded[u] {
+            "includes eroded thicknesses (lower bounds)"
+        } else {
+            ""
+        };
+        println!(
+            "| {} ({}) | {} | {} ({}) | {} |",
+            pkg.meta.column[u].name,
+            id(u),
+            obs.covered_tops[u].len(),
+            t.len(),
+            absent,
+            note
+        );
+    }
+
+    let fold = |p: [f64; 2]| cv::block_fold(p, BLOCK_M, FOLDS, SEED);
+    let mut rows = Vec::new();
+    for m in [Method::Nearest, Method::Idw { power: 2.0, k: 12 }, best()] {
+        // Predictions for every held-out observation, fold by fold.
+        let mut top_err: Vec<(Vec<f64>, Vec<f64>, Vec<f64>)> =
+            vec![(Vec::new(), Vec::new(), Vec::new()); n];
+        let (mut right, mut total, mut in_drift) = (0usize, 0usize, 0usize);
+        let (mut rc, mut dc) = (0usize, 0usize);
+        let krig = matches!(m, Method::Kriging { .. });
+        let mut per_unit = vec![(0usize, 0usize); n];
+        for f in 0..FOLDS {
+            let col = if krig {
+                Column::fit_calibrated(&m, &obs, |p| fold(p) != f, BLOCK_M, FOLDS, SEED)
+            } else {
+                Column::fit(&m, &obs, |p| fold(p) != f)
+            };
+            let train: Vec<Obs> = btops.iter().filter(|o| fold(o.p) != f).copied().collect();
+            let train_b: Vec<Obs> = bbelow.iter().filter(|o| fold(o.p) != f).copied().collect();
+            let bed = bedrock::fit(&m, &train);
+            let bed_c = krig.then(|| bedrock::fit_censored(&m, &train, &train_b).0);
+            for (u, tops) in obs.covered_tops.iter().enumerate() {
+                let test: Vec<&column::TopObs> = tops.iter().filter(|o| fold(o.p) == f).collect();
+                let preds = cv::par_map(test.len(), |i| col.tops(test[i].p)[u]);
+                for (o, p) in test.iter().zip(preds) {
+                    top_err[u].0.push(p.mean - o.elev);
+                    top_err[u].1.push(p.var);
+                    top_err[u].2.push(p.var / col.var_scale[u]);
+                }
+            }
+            let test: Vec<&column::UnitSample> =
+                obs.samples.iter().filter(|s| fold(s.p) == f).collect();
+            let got = cv::par_map(test.len(), |i| {
+                let s = test[i];
+                let tops = col.tops(s.p);
+                let b = bed.elev(s.p, s.ground).mean;
+                let bc = bed_c.as_ref().map(|c| c.elev(s.p, s.ground).mean);
+                (
+                    column::unit_at(&tops, b, s.z),
+                    bc.map(|bc| column::unit_at(&tops, bc, s.z)),
+                )
+            });
+            for (s, (g, gc)) in test.iter().zip(got) {
+                if let Some(gc) = gc {
+                    rc += usize::from(gc == Some(s.unit as usize));
+                    dc += usize::from(gc.is_none());
+                }
+                total += 1;
+                in_drift += usize::from(g.is_none());
+                per_unit[s.unit as usize].0 += 1;
+                if g == Some(s.unit as usize) {
+                    right += 1;
+                    per_unit[s.unit as usize].1 += 1;
+                }
+            }
+        }
+        rows.push(ColumnRow {
+            method: m.name(),
+            tops: (0..n)
+                .map(|u| (id(u), cv::metrics(&top_err[u].0, &top_err[u].1)))
+                .collect(),
+            tops_raw: (0..n)
+                .map(|u| (id(u), cv::metrics(&top_err[u].0, &top_err[u].2)))
+                .collect(),
+            in_drift,
+            right_constrained: krig.then_some(rc),
+            in_drift_constrained: krig.then_some(dc),
+            accuracy: right as f64 / total.max(1) as f64,
+            samples: total,
+            per_unit: (0..n)
+                .map(|u| (id(u), per_unit[u].0, per_unit[u].1))
+                .collect(),
+        });
+    }
+
+    // Formation tops: RMSE per unit and method, with the default model's calibration.
+    println!(
+        "\n**Formation tops at held-out wells** (covered tops, the undisturbed layer cake): RMSE in metres. \
+         For kriging, the share inside its 95% band and the MSSE, first with the raw variances (reference and \
+         thickness errors treated as independent), then calibrated by an inner cross-validation on the training \
+         folds only.\n"
+    );
+    println!(
+        "| Unit | n | Nearest well | IDW | Kriging | In 95% band, raw → calibrated | MSSE, raw → calibrated |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    for u in 0..n {
+        let k = &rows[2].tops[u].1;
+        if k.n == 0 {
+            continue;
+        }
+        let raw = &rows[2].tops_raw[u].1;
+        println!(
+            "| {} | {} | {} | {} | {} | {} → {} | {} → {} |",
+            pkg.meta.column[u].name,
+            k.n,
+            f(rows[0].tops[u].1.rmse),
+            f(rows[1].tops[u].1.rmse),
+            f(k.rmse),
+            pct(raw.cover_95),
+            pct(k.cover_95),
+            raw.msse.map_or("–".into(), f),
+            k.msse.map_or("–".into(), f)
+        );
+    }
+    // Pooled over all units, weighted by observations.
+    let pooled = |row: &ColumnRow| {
+        let (mut se, mut n_all) = (0.0, 0usize);
+        for (_, m) in &row.tops {
+            se += m.rmse * m.rmse * m.n as f64;
+            n_all += m.n;
+        }
+        (se / n_all.max(1) as f64).sqrt()
+    };
+    println!(
+        "\nAll formation tops pooled: RMSE {} m (nearest well), {} m (IDW), {} m (kriging).",
+        f(pooled(&rows[0])),
+        f(pooled(&rows[1])),
+        f(pooled(&rows[2]))
+    );
+    let (mut c95, mut nn) = (0.0, 0.0);
+    for (_, m) in &rows[2].tops {
+        if let Some(c) = m.cover_95 {
+            c95 += c * m.n as f64;
+            nn += m.n as f64;
+        }
+    }
+    if nn > 0.0 {
+        println!(
+            "Kriging's 95% bands hold {:.0}% of held-out formation tops (pooled).",
+            100.0 * c95 / nn
+        );
+    }
+
+    // Unit classification.
+    println!(
+        "\n**Which unit is at each logged bedrock interval** of held-out wells ({} intervals in geologist-interpreted logs):\n",
+        rows[0].samples
+    );
+    println!(
+        "| Method | Right unit | Wrong: put in the glacial drift | Wrong: another formation |"
+    );
+    println!("|---|---|---|---|");
+    for row in &rows {
+        let drift = row.in_drift as f64 / row.samples.max(1) as f64;
+        println!(
+            "| {} | {:.1}% | {:.1}% | {:.1}% |",
+            row.method,
+            row.accuracy * 100.0,
+            drift * 100.0,
+            (1.0 - row.accuracy - drift) * 100.0
+        );
+        if let (Some(rc), Some(dc)) = (row.right_constrained, row.in_drift_constrained) {
+            let (a, d) = (
+                rc as f64 / row.samples.max(1) as f64,
+                dc as f64 / row.samples.max(1) as f64,
+            );
+            println!(
+                "| {}, bedrock with constraints | {:.1}% | {:.1}% | {:.1}% |",
+                row.method,
+                a * 100.0,
+                d * 100.0,
+                (1.0 - a - d) * 100.0
+            );
+        }
+    }
+    println!(
+        "\nPer unit (kriging): share of that unit's logged intervals the model assigns to it.\n"
+    );
+    println!("| Unit | Intervals | Right |");
+    println!("|---|---|---|");
+    for (u, (_, n_u, ok)) in rows[2].per_unit.iter().enumerate() {
+        if *n_u > 0 {
+            println!(
+                "| {} | {} | {:.0}% |",
+                pkg.meta.column[u].name,
+                n_u,
+                100.0 * *ok as f64 / *n_u as f64
+            );
+        }
+    }
+
+    // Context: the atlas formation-top surfaces at the same covered tops (not independent).
+    let mut atlas_rows = Vec::new();
+    for rf in &pkg.meta.references {
+        let Some(u) = pkg.meta.column.iter().position(|c| c.id == rf.unit) else {
+            continue;
+        };
+        if !rf.file.ends_with("_top.bin") {
+            continue;
+        }
+        let Some(g) = pkg.reference(&rf.file) else {
+            continue;
+        };
+        let err: Vec<f64> = obs.covered_tops[u]
+            .iter()
+            .filter_map(|o| {
+                let v = g.sample_bilinear(o.p[0], o.p[1]);
+                (!v.is_nan()).then(|| f64::from(v) - o.elev)
+            })
+            .collect();
+        if err.len() >= 5 {
+            let m = cv::metrics(&err, &[]);
+            atlas_rows.push(format!(
+                "| {} | {} | {} | {} |",
+                pkg.meta.column[u].name,
+                m.n,
+                f(m.rmse),
+                f(m.bias)
+            ));
+        }
+    }
+    if !atlas_rows.is_empty() {
+        println!(
+            "\nThe county atlas formation-top surfaces (MGS) at the same covered tops, for context only (they were drawn from these wells plus other data):\n"
+        );
+        println!("| Unit | n | RMSE (m) | Bias (m) |");
+        println!("|---|---|---|---|");
+        for l in atlas_rows {
+            println!("{l}");
+        }
+    }
+    r.column = rows;
+}
+
+// ---------------------------------------------------------------- censored constraints
+
+fn censored_report(pkg: &Pkg, r: &mut Report) {
+    let (tops, below) = bedrock_obs(pkg);
+    if tops.len() < 20 || below.is_empty() {
+        return;
+    }
+    println!(
+        "\n### Using the \"bedrock is deeper than here\" wells ({} km blocks; tops and constraints held out together)\n",
+        BLOCK_M / 1000.0
+    );
+    println!(
+        "| Model | Held-out tops: RMSE (m) | MAE (m) | Bias (m) | In 95% band | Held-out constraints violated | Constraints used |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    let fold = |p: [f64; 2]| cv::block_fold(p, BLOCK_M, FOLDS, SEED);
+    for (name, m, use_c) in [
+        ("IDW, tops only", Method::Idw { power: 2.0, k: 12 }, None),
+        ("Kriging, tops only", best(), None),
+        (
+            "Kriging + constraints where P(violated) ≥ 5%",
+            best(),
+            Some(0.05),
+        ),
+        (
+            "Kriging + constraints where P(violated) ≥ 25%",
+            best(),
+            Some(0.25),
+        ),
+        (
+            "Kriging + constraints where P(violated) ≥ 50%",
+            best(),
+            Some(0.5),
+        ),
+    ] {
+        let (mut err, mut var) = (Vec::new(), Vec::new());
+        let (mut viol, mut n_c, mut used) = (0usize, 0usize, 0usize);
+        for f in 0..FOLDS {
+            let tr_t: Vec<Obs> = tops.iter().filter(|o| fold(o.p) != f).copied().collect();
+            let tr_b: Vec<Obs> = below.iter().filter(|o| fold(o.p) != f).copied().collect();
+            let s = if let Some(min_p) = use_c {
+                let (s, u) = bedrock::fit_censored_p(&m, &tr_t, &tr_b, min_p);
+                used += u.imputed;
+                s
+            } else {
+                bedrock::fit(&m, &tr_t)
+            };
+            let te: Vec<&Obs> = tops.iter().filter(|o| fold(o.p) == f).collect();
+            let p = cv::par_map(te.len(), |i| s.elev(te[i].p, te[i].ground));
+            for (o, p) in te.iter().zip(p) {
+                err.push(p.mean - o.elev());
+                var.push(p.var);
+            }
+            let tb: Vec<&Obs> = below.iter().filter(|o| fold(o.p) == f).collect();
+            let d = cv::par_map(tb.len(), |i| s.depth(tb[i].p).mean);
+            for (o, d) in tb.iter().zip(d) {
+                n_c += 1;
+                viol += usize::from(d < o.depth);
+            }
+        }
+        let mt = cv::metrics(&err, &var);
+        let vr = viol as f64 / n_c.max(1) as f64;
+        println!(
+            "| {name} | {} | {} | {} | {} | {:.1}% of {n_c} | {} |",
+            f(mt.rmse),
+            f(mt.mae),
+            f(mt.bias),
+            pct(mt.cover_95),
+            vr * 100.0,
+            if use_c.is_some() {
+                format!("{:.0} per fold", used as f64 / FOLDS as f64)
+            } else {
+                "–".into()
+            }
+        );
+        r.censored_cv.push((name.into(), mt, vr, used));
+    }
+}
+
+// ---------------------------------------------------------------- sediment texture
+
+fn texture_report(pkg: &Pkg, r: &mut Report) {
+    use engine::texture::{self, TexMethod};
+    let s = texture::samples(&pkg.wells, &pkg.intervals);
+    if s.len() < 1000 {
+        return;
+    }
+    let coarse = s.iter().filter(|x| x.coarse).count();
+    println!(
+        "\n### Sand and gravel in the glacial sediments ({} km blocks of wells held out)\n",
+        BLOCK_M / 1000.0
+    );
+    println!(
+        "{} samples every {} m down coarse (sand, gravel) and fine (clay, silt, till) log intervals; {:.0}% coarse.",
+        s.len(),
+        texture::STEP_M,
+        100.0 * coarse as f64 / s.len() as f64
+    );
+    if let Some(st) = texture::structure(&s, SEED) {
+        println!(
+            "Indicator variograms: down-hole range {:.1} m, between wells at the same elevation {:.0} m, so one metre vertically counts as {:.0} m horizontally.\n",
+            st.vertical.range, st.horizontal.range, st.ratio
+        );
+    }
+    println!(
+        "| Method | Brier score (lower is better) | Skill vs the overall proportion | Right at P ≥ 0.5 |"
+    );
+    println!("|---|---|---|---|");
+    let mut kriging = None;
+    let mut raw_rel = None;
+    for (m, cal) in [
+        (TexMethod::Proportion, false),
+        (TexMethod::Nearest, false),
+        (TexMethod::Idw, false),
+        (TexMethod::Idw, true),
+        (TexMethod::Kriging, false),
+        (TexMethod::Kriging, true),
+    ] {
+        let sc = texture::cross_validate(&s, m, cal, BLOCK_M, FOLDS, SEED);
+        let name = if cal {
+            format!("{}, calibrated (λ ≈ {:.2})", m.name(), sc.shrink)
+        } else {
+            m.name().to_string()
+        };
+        println!(
+            "| {} | {:.4} | {:+.1}% | {:.1}% |",
+            name,
+            sc.brier,
+            sc.skill * 100.0,
+            sc.accuracy * 100.0
+        );
+        if m == TexMethod::Kriging {
+            if cal {
+                kriging = Some(sc.clone());
+            } else {
+                raw_rel = Some(sc.reliability.clone());
+            }
+        }
+        r.texture.push((name, sc));
+    }
+    if let Some(k) = kriging {
+        println!(
+            "\nCalibration: held-out samples grouped by predicted P(sand and gravel), before and after calibration.\n"
+        );
+        println!(
+            "| Predicted | Raw: mean prediction → observed | Calibrated: mean prediction → observed | Samples (calibrated) |"
+        );
+        println!("|---|---|---|---|");
+        let raw = raw_rel.unwrap_or_default();
+        for b in 0..10 {
+            let cell = |rel: &texture::Reliability| {
+                if rel.count.get(b).copied().unwrap_or(0) > 0 {
+                    format!("{:.2} → {:.2}", rel.predicted[b], rel.observed[b])
+                } else {
+                    "–".into()
+                }
+            };
+            println!(
+                "| {:.1}–{:.1} | {} | {} | {} |",
+                b as f64 / 10.0,
+                (b + 1) as f64 / 10.0,
+                cell(&raw),
+                cell(&k.reliability),
+                k.reliability.count[b]
+            );
+        }
     }
 }

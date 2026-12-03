@@ -11,6 +11,7 @@
 //! - [`synth`]: synthetic fields with known truth for the tests.
 
 pub mod bedrock;
+pub mod column;
 pub mod cv;
 pub mod interp;
 pub mod kdtree;
@@ -19,6 +20,7 @@ pub mod rng;
 pub mod section;
 pub mod surface;
 pub mod synth;
+pub mod texture;
 pub mod variogram;
 
 pub use interp::{Method, Pred};

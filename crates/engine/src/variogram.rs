@@ -25,6 +25,11 @@ pub enum Family {
 impl Family {
     pub const ALL: [Family; 3] = [Family::Spherical, Family::Exponential, Family::Gaussian];
 
+    /// Parse the `Debug` name ("Spherical", "Exponential", "Gaussian").
+    pub fn from_name(s: &str) -> Option<Family> {
+        Family::ALL.into_iter().find(|f| format!("{f:?}") == s)
+    }
+
     /// Correlation at distance `h` for practical range `a`.
     pub fn rho(self, h: f64, a: f64) -> f64 {
         let r = h / a.max(1e-12);
@@ -380,6 +385,62 @@ pub fn fit(pts: &[[f64; 2]], vals: &[f64], opt: &FitOptions) -> Fit {
         directional,
         misfit,
     }
+}
+
+/// Fit nugget, partial sill, range and family to one binned semivariance
+/// curve (e.g. a down-hole or a same-elevation variogram), by the same
+/// weighted least squares as [`fit`]. None with fewer than three bins.
+pub fn fit_curve(e: &Empirical) -> Option<Model> {
+    if e.lag.len() < 3 {
+        return None;
+    }
+    let max_lag = e.lag.iter().cloned().fold(0.0, f64::max).max(1e-9);
+    let w = weights(e);
+    let mut best: Option<(f64, Model)> = None;
+    for fam in Family::ALL {
+        for i in 0..48 {
+            let a = max_lag / 40.0 * (120.0f64).powf(f64::from(i) / 47.0);
+            let f: Vec<f64> = e.lag.iter().map(|&h| 1.0 - fam.rho(h, a)).collect();
+            let (c0, c1, sse) = linear_fit(&f, &e.gamma, &w);
+            if best.as_ref().is_none_or(|b| sse < b.0) {
+                best = Some((
+                    sse,
+                    Model {
+                        family: fam,
+                        nugget: c0,
+                        psill: c1,
+                        range: a,
+                        aniso: Anisotropy::NONE,
+                    },
+                ));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Binned semivariance from (lag, squared-difference / 2) pairs.
+pub fn bin_pairs(pairs: impl Iterator<Item = (f64, f64)>, max_lag: f64, bins: usize) -> Empirical {
+    let w = max_lag / bins as f64;
+    let (mut sh, mut sg, mut n) = (vec![0.0; bins], vec![0.0; bins], vec![0u64; bins]);
+    for (h, g) in pairs {
+        if h <= 0.0 || h >= max_lag {
+            continue;
+        }
+        let b = ((h / w) as usize).min(bins - 1);
+        sh[b] += h;
+        sg[b] += g;
+        n[b] += 1;
+    }
+    let mut e = Empirical::default();
+    for b in 0..bins {
+        if n[b] >= 10 {
+            e.lag.push(sh[b] / n[b] as f64);
+            e.gamma.push(sg[b] / n[b] as f64);
+            e.pairs.push(n[b]);
+        }
+    }
+    e
 }
 
 #[cfg(test)]

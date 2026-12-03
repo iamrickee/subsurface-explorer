@@ -130,8 +130,22 @@ pub struct CountyData {
     pub logged_row: Vec<usize>,
     /// The baked bedrock surface (depth below ground: mean, sd), if any.
     pub bedrock: Option<(Grid, Grid)>,
+    /// The same, also honouring wells that end in sediment.
+    pub bedrock_constrained: Option<(Grid, Grid)>,
+    /// The bedrock column (M5 packages).
+    pub column: Option<ColumnData>,
+    /// P(sand and gravel) in the glacial sediments (M5 packages).
+    pub texture: Option<Arc<engine::texture::TextureModel>>,
     /// Wells the bedrock surface was fitted to.
     pub bedrock_wells: KdTree,
+}
+
+/// The baked layer cake: the reference unit's top and every unit's thickness.
+pub struct ColumnData {
+    pub reference: usize,
+    pub reference_top: (Grid, Grid),
+    pub thickness: Vec<Option<(Grid, Grid)>>,
+    pub var_scale: Vec<f64>,
 }
 
 /// Read a file listed in `meta.json`, checking its size.
@@ -172,13 +186,65 @@ pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
     let intervals = Intervals::decode(&file("intervals.bin")?)
         .map_err(|e| format!("{slug}/intervals.bin: {e}"))?;
     let picks = Picks::decode(&file("picks.bin")?).map_err(|e| format!("{slug}/picks.bin: {e}"))?;
-    let bedrock = match meta.surfaces.iter().find(|s| s.id == "bedrock") {
-        Some(s) => Some((
-            baked(&cdir, slug, &meta, &s.mean_file)?,
-            baked(&cdir, slug, &meta, &s.sd_file)?,
-        )),
-        None => None,
+    let surface = |id: &str| -> Result<Option<(Grid, Grid)>> {
+        match meta.surfaces.iter().find(|s| s.id == id) {
+            Some(s) => Ok(Some((
+                baked(&cdir, slug, &meta, &s.mean_file)?,
+                baked(&cdir, slug, &meta, &s.sd_file)?,
+            ))),
+            None => Ok(None),
+        }
     };
+    let bedrock = surface("bedrock")?;
+    let bedrock_constrained = surface("bedrock_constrained")?;
+    let column = match (&meta.column_model, surface("column_ref")?) {
+        (Some(cm), Some(reference_top)) => {
+            let reference = meta
+                .column
+                .iter()
+                .position(|u| u.id == cm.reference)
+                .ok_or_else(|| format!("{slug}: unknown reference unit {}", cm.reference))?;
+            let thickness = meta
+                .column
+                .iter()
+                .map(|u| surface(&format!("thickness:{}", u.id)))
+                .collect::<Result<Vec<_>>>()?;
+            Some(ColumnData {
+                reference,
+                reference_top,
+                thickness,
+                var_scale: cm.var_scale.clone(),
+            })
+        }
+        _ => None,
+    };
+    let texture = meta.texture_model.as_ref().and_then(|t| {
+        use engine::texture::{Structure, TexMethod, TextureModel};
+        use engine::variogram::{Anisotropy, Family, Model};
+        let family = Family::from_name(&t.family)?;
+        let horizontal = Model {
+            family,
+            nugget: t.nugget,
+            psill: t.psill,
+            range: t.range_m,
+            aniso: Anisotropy::NONE,
+        };
+        let st = Structure {
+            vertical: Model {
+                range: t.vertical_range_m,
+                ..horizontal
+            },
+            horizontal,
+            ratio: t.ratio,
+        };
+        let s = engine::texture::samples(&wells, &intervals);
+        Some(Arc::new(TextureModel::with_parameters(
+            TexMethod::Kriging,
+            &s,
+            st,
+            t.shrink,
+        )))
+    });
     let (tops, _) = engine::bedrock::observations(&wells, &picks);
     let bedrock_wells = KdTree::new(&tops.iter().map(|o| o.p).collect::<Vec<_>>());
     let logged_row: Vec<usize> = (0..wells.len())
@@ -196,6 +262,9 @@ pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
         logged_xy,
         logged_row,
         bedrock,
+        bedrock_constrained,
+        column,
+        texture,
         bedrock_wells,
     })
 }
