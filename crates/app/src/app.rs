@@ -410,14 +410,26 @@ impl App {
 
 // ---------------------------------------------------------------- colours
 
+/// Map tint and legend swatch per status. Ready counties are outlined, not
+/// filled, so they are the only ones that show the terrain as is. The others
+/// differ by lightness (the terrain ramp already uses greens, yellows and
+/// browns, so hues would blend in), plus orange for the one actionable case.
 fn status_colour(s: CountyStatus) -> Color32 {
     match s {
         CountyStatus::Ready => Color32::from_rgb(38, 110, 190),
-        CountyStatus::Available => Color32::from_rgb(150, 150, 150),
-        CountyStatus::TooFewWells => Color32::from_rgb(135, 135, 135),
-        CountyStatus::InProgress => Color32::from_rgb(120, 120, 120),
-        CountyStatus::NoDigitalData => Color32::from_rgb(105, 105, 105),
-        CountyStatus::NoAtlas => Color32::from_rgb(90, 90, 90),
+        CountyStatus::Available => Color32::from_rgb(175, 175, 175),
+        CountyStatus::TooFewWells => Color32::from_rgb(244, 114, 48),
+        CountyStatus::InProgress => Color32::from_rgb(240, 240, 240),
+        CountyStatus::NoDigitalData | CountyStatus::NoAtlas => Color32::from_rgb(70, 72, 78),
+    }
+}
+
+/// How strongly each status veils the terrain.
+fn status_alpha(s: CountyStatus) -> f32 {
+    match s {
+        CountyStatus::Ready => 0.0,
+        CountyStatus::InProgress => 0.62,
+        _ => 0.55,
     }
 }
 
@@ -722,21 +734,51 @@ impl App {
 
     fn state_info(&mut self, ui: &mut egui::Ui, now: f64) {
         ui.heading("Counties");
-        ui.label("Click a blue-outlined county to open it. Grey counties don't have processed data yet; hover one to see why.");
+        ui.label("Click a blue-outlined county to open it. Shaded counties can't be opened; hover one to see why.");
         ui.add_space(6.0);
-        for s in [
-            CountyStatus::Ready,
-            CountyStatus::Available,
-            CountyStatus::TooFewWells,
-            CountyStatus::InProgress,
-            CountyStatus::NoDigitalData,
-            CountyStatus::NoAtlas,
-        ] {
-            let n = self.state.counties.iter().filter(|c| c.status == s).count();
+        let rows: [(&[CountyStatus], &str); 5] = [
+            (&[CountyStatus::Ready], status_label(CountyStatus::Ready)),
+            (
+                &[CountyStatus::TooFewWells],
+                status_label(CountyStatus::TooFewWells),
+            ),
+            (
+                &[CountyStatus::InProgress],
+                status_label(CountyStatus::InProgress),
+            ),
+            (
+                &[CountyStatus::Available],
+                status_label(CountyStatus::Available),
+            ),
+            (
+                &[CountyStatus::NoDigitalData, CountyStatus::NoAtlas],
+                "No digital atlas",
+            ),
+        ];
+        for (group, label) in rows {
+            let s = group[0];
+            let n = self
+                .state
+                .counties
+                .iter()
+                .filter(|c| group.contains(&c.status))
+                .count();
+            if n == 0 && s != CountyStatus::Ready {
+                continue;
+            }
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                ui.painter().rect_filled(r, 2.0, status_colour(s));
-                ui.label(format!("{} ({n})", status_label(s)));
+                if s == CountyStatus::Ready {
+                    let k = Stroke::new(2.0, status_colour(s));
+                    ui.painter()
+                        .rect_stroke(r.shrink(1.0), 2.0, k, egui::StrokeKind::Inside);
+                } else {
+                    ui.painter().rect_filled(r, 2.0, status_colour(s));
+                    let edge = Stroke::new(1.0, Color32::from_gray(120));
+                    ui.painter()
+                        .rect_stroke(r, 2.0, edge, egui::StrokeKind::Inside);
+                }
+                ui.label(format!("{label} ({n})"));
             });
         }
         ui.add_space(8.0);
@@ -1095,6 +1137,8 @@ impl App {
     /// Fill colours per county for this frame (premultiplied).
     fn county_fills(&self, half: [f32; 2]) -> OverlayUniform {
         let o = self.state.meta.origin;
+        // Behind an open county: a neutral veil.
+        let grey = [0.55, 0.56, 0.58];
         let mut u = OverlayUniform {
             offset: [
                 (o[0] - self.cam.center[0]) as f32,
@@ -1104,7 +1148,6 @@ impl App {
             flags: [if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             colors: [[0.0; 4]; render::gpu::OVERLAY_GROUPS],
         };
-        let grey = [0.55, 0.56, 0.58];
         for (i, c) in self.state.counties.iter().enumerate() {
             let hovered = self.hovered == Some(i);
             let colour = match self.focus {
@@ -1117,7 +1160,14 @@ impl App {
                         [0.0; 4]
                     }
                 }
-                None => premul(grey, if hovered { 0.5 } else { 0.4 }),
+                None => {
+                    let k = status_colour(c.status);
+                    let rgb = [k.r(), k.g(), k.b()].map(|v| f32::from(v) / 255.0);
+                    premul(
+                        rgb,
+                        status_alpha(c.status) + if hovered { 0.15 } else { 0.0 },
+                    )
+                }
             };
             u.colors[c.group as usize] = colour;
         }
