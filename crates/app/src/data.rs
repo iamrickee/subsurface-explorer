@@ -3,8 +3,12 @@
 //! Everything is read from a directory laid out like `data/processed/`; the
 //! web build (M6) will fetch the same files over HTTP.
 
+use engine::kdtree::KdTree;
 use geo_core::Bbox;
-use geo_core::package::{CountyStatus, Dem, Geology, Manifest, Meta, StateMeta};
+use geo_core::grid::Grid;
+use geo_core::package::{
+    CountyStatus, Dem, Geology, Intervals, Manifest, Meta, Picks, StateMeta, Wells,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -118,27 +122,81 @@ pub fn load_state(dir: &Path) -> Result<StateData> {
 pub struct CountyData {
     pub meta: Meta,
     pub dem: Arc<Dem>,
+    pub wells: Wells,
+    pub intervals: Intervals,
+    /// Package coordinates of the wells that have logged intervals, and their
+    /// rows in `wells` (the candidates a section projects).
+    pub logged_xy: Vec<[f64; 2]>,
+    pub logged_row: Vec<usize>,
+    /// The baked bedrock surface (depth below ground: mean, sd), if any.
+    pub bedrock: Option<(Grid, Grid)>,
+    /// Wells the bedrock surface was fitted to.
+    pub bedrock_wells: KdTree,
 }
 
-/// Read a county package's metadata and terrain, checking the file size
-/// against `meta.json` (the full hashes are checked by `ingest verify`).
-pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
-    let cdir = dir.join(slug);
-    let meta: Meta = json(&cdir.join("meta.json"))?;
-    let bytes = read(&cdir.join("dem.bin"))?;
-    if let Some(f) = meta.files.iter().find(|f| f.name == "dem.bin")
+/// Read a file listed in `meta.json`, checking its size.
+fn package_file(cdir: &Path, slug: &str, meta: &Meta, name: &str) -> Result<Vec<u8>> {
+    let bytes = read(&cdir.join(name))?;
+    if let Some(f) = meta.files.iter().find(|f| f.name == name)
         && f.size != bytes.len() as u64
     {
         return Err(format!(
-            "{slug}/dem.bin is {} bytes, meta.json says {}",
+            "{slug}/{name} is {} bytes, meta.json says {}",
             bytes.len(),
             f.size
         ));
     }
-    let dem = Dem::decode(&bytes).map_err(|e| format!("{slug}/dem.bin: {e}"))?;
+    Ok(bytes)
+}
+
+fn baked(cdir: &Path, slug: &str, meta: &Meta, file: &str) -> Result<Grid> {
+    let name = format!("surfaces/{file}");
+    let d = Dem::decode(&package_file(cdir, slug, meta, &name)?)
+        .map_err(|e| format!("{slug}/{name}: {e}"))?;
+    d.levels
+        .first()
+        .ok_or_else(|| format!("{slug}/{name} is empty"))?
+        .grid()
+        .map_err(|e| format!("{slug}/{name}: {e}"))
+}
+
+/// Read a county package: metadata, terrain, wells and logs, and the baked
+/// surfaces. File sizes are checked against `meta.json` (the full hashes are
+/// checked by `ingest verify`).
+pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
+    let cdir = dir.join(slug);
+    let meta: Meta = json(&cdir.join("meta.json"))?;
+    let file = |name: &str| package_file(&cdir, slug, &meta, name);
+    let dem = Dem::decode(&file("dem.bin")?).map_err(|e| format!("{slug}/dem.bin: {e}"))?;
+    let wells = Wells::decode(&file("wells.bin")?).map_err(|e| format!("{slug}/wells.bin: {e}"))?;
+    let intervals = Intervals::decode(&file("intervals.bin")?)
+        .map_err(|e| format!("{slug}/intervals.bin: {e}"))?;
+    let picks = Picks::decode(&file("picks.bin")?).map_err(|e| format!("{slug}/picks.bin: {e}"))?;
+    let bedrock = match meta.surfaces.iter().find(|s| s.id == "bedrock") {
+        Some(s) => Some((
+            baked(&cdir, slug, &meta, &s.mean_file)?,
+            baked(&cdir, slug, &meta, &s.sd_file)?,
+        )),
+        None => None,
+    };
+    let (tops, _) = engine::bedrock::observations(&wells, &picks);
+    let bedrock_wells = KdTree::new(&tops.iter().map(|o| o.p).collect::<Vec<_>>());
+    let logged_row: Vec<usize> = (0..wells.len())
+        .filter(|&k| wells.n_intervals[k] > 0)
+        .collect();
+    let logged_xy = logged_row
+        .iter()
+        .map(|&k| [f64::from(wells.x[k]), f64::from(wells.y[k])])
+        .collect();
     Ok(CountyData {
         meta,
         dem: Arc::new(dem),
+        wells,
+        intervals,
+        logged_xy,
+        logged_row,
+        bedrock,
+        bedrock_wells,
     })
 }
 

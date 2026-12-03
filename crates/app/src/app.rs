@@ -2,10 +2,11 @@
 //! base, and a county view that streams the county's 10 m terrain.
 
 use crate::bench::{self, Bench};
-use crate::data::{Pending, StateData};
+use crate::data::{CountyData, Pending, StateData};
+use crate::section_ui::{self, SectionTool};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use geo_core::Bbox;
-use geo_core::package::{CountyStatus, Meta};
+use geo_core::package::{CountyStatus, well_flag};
 use render::{Camera, MapFrame, MapGpu, OverlayUniform, Shading, TerrainLayer, map_callback};
 use std::sync::Arc;
 
@@ -26,7 +27,7 @@ const FLY_SECS: f64 = 0.8;
 
 struct OpenCounty {
     idx: usize,
-    meta: Meta,
+    data: CountyData,
     layer: TerrainLayer,
 }
 
@@ -89,6 +90,11 @@ pub struct App {
     shot: Option<Shot>,
     map_size: [f32; 2],
     ppp: f32,
+    section: SectionTool,
+    show_wells: bool,
+    start_section: Option<Vec<[f64; 2]>>,
+    /// `--export`: (path, PNG requested).
+    export: Option<(String, bool)>,
 }
 
 /// Start-up options from the command line.
@@ -99,6 +105,10 @@ pub struct Options {
     pub screenshot: Option<std::path::PathBuf>,
     /// Start at this camera (centre E, N and metres per point).
     pub camera: Option<Camera>,
+    /// Draw this section line (absolute E, N vertices) once the county opens.
+    pub section: Option<Vec<[f64; 2]>>,
+    /// Export that section (.svg or .png) once it is drawn, then exit.
+    pub export: Option<String>,
 }
 
 /// A pending `--screenshot`.
@@ -189,6 +199,8 @@ impl App {
             bench: bench.then(Bench::default),
             open_on_start,
             start_camera: opts.camera,
+            start_section: opts.section,
+            export: opts.export.map(|p| (p, false)),
             shot: opts.screenshot.map(|path| Shot {
                 path,
                 settled: 0,
@@ -197,6 +209,8 @@ impl App {
             }),
             map_size: [1.0, 1.0],
             ppp: 1.0,
+            section: SectionTool::default(),
+            show_wells: true,
         })
     }
 
@@ -226,11 +240,13 @@ impl App {
             return;
         }
         self.open = None;
+        self.section.reset();
         let c = &self.state.counties[idx];
         self.pending = Some(Pending::start(&self.state.dir, idx, &c.slug, ctx.clone()));
     }
 
     fn back_to_state(&mut self, now: f64) {
+        self.section.reset();
         self.open = None;
         self.pending = None;
         self.focus = None;
@@ -249,10 +265,16 @@ impl App {
         self.pending = None;
         match r {
             Ok(d) => {
+                self.section.reset();
                 self.open = Some(OpenCounty {
                     idx,
-                    layer: TerrainLayer::new(COUNTY_LAYER, d.dem, d.meta.origin, self.county_slots),
-                    meta: d.meta,
+                    layer: TerrainLayer::new(
+                        COUNTY_LAYER,
+                        d.dem.clone(),
+                        d.meta.origin,
+                        self.county_slots,
+                    ),
+                    data: d,
                 });
             }
             Err(e) => {
@@ -355,29 +377,54 @@ impl eframe::App for App {
         self.perf.push(dt, frame.info().cpu_usage);
         self.poll_pending();
 
-        if self.bench.is_none()
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-            && self.focus.is_some()
-        {
-            self.back_to_state(now);
+        if self.bench.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.section.drawing {
+                self.section.drawing = false;
+            } else if self.focus.is_some() {
+                self.back_to_state(now);
+            }
+        }
+        if let Some(o) = &self.open {
+            if let Some(l) = self.start_section.take() {
+                self.section.set_line(l);
+            }
+            self.section.update(&o.data);
         }
 
         self.top_bar(ui, now);
         self.status_bar(ui);
         self.side_panel(ui, now);
+        if let Some(o) = &self.open
+            && (self.section.has_line() || self.section.drawing)
+        {
+            let name = self.state.counties[o.idx].name.clone();
+            egui::Panel::bottom("section")
+                .resizable(true)
+                .default_size(360.0)
+                .min_size(200.0)
+                .show(ui, |ui| self.section.panel(ui, &o.data, &name));
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| self.map(ui, now));
 
         if let Some(b) = &mut self.bench {
             match b.after_frame(
                 &self.state_layer.stats,
                 self.open.as_ref().map(|o| &o.layer.stats),
+                (self.section.computes, self.section.compute_ms),
             ) {
                 bench::Action::Continue => {}
                 bench::Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
         self.screenshot_step(&ctx);
-        if self.flight.is_some() || self.loading() || self.bench.is_some() || self.shot.is_some() {
+        self.export_step(&ctx);
+        if self.flight.is_some()
+            || self.loading()
+            || self.bench.is_some()
+            || self.shot.is_some()
+            || self.section.is_dirty()
+            || self.export.is_some()
+        {
             ctx.request_repaint();
         }
     }
@@ -398,6 +445,21 @@ impl App {
                     if self.pending.is_some() {
                         ui.spinner();
                     }
+                    if self.open.is_some() {
+                        ui.separator();
+                        let was = self.section.drawing;
+                        let mut on = was;
+                        ui.toggle_value(&mut on, "Draw section")
+                            .on_hover_text("Drag for a straight line, or click points and double-click to finish. Drag a vertex to move it, right-click it to delete it.");
+                        if on && !was {
+                            // A new line each time drawing starts.
+                            self.section.clear();
+                        }
+                        self.section.drawing = on;
+                        if self.section.has_line() && ui.button("Clear section").clicked() {
+                            self.section.clear();
+                        }
+                    }
                 } else {
                     ui.strong("Minnesota");
                 }
@@ -415,6 +477,8 @@ impl App {
     }
 
     fn display_menu(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.show_wells, "Wells (county view, zoomed in)");
+        ui.separator();
         let s = &mut self.shading;
         ui.add(egui::Slider::new(&mut s.hillshade, 0.0..=1.0).text("Hillshade"));
         ui.add(
@@ -553,7 +617,7 @@ impl App {
             });
             return;
         };
-        let m = &o.meta;
+        let m = &o.data.meta;
         // Plain wrapping rows (a Grid sizes itself over two passes, and its
         // long cells overflowed the fixed-width panel).
         let row = |ui: &mut egui::Ui, k: &str, v: String| {
@@ -600,6 +664,20 @@ impl App {
                 ui.small(a);
             }
         });
+        if let Some(s) = m.surfaces.iter().find(|s| s.id == "bedrock") {
+            ui.add_space(6.0);
+            ui.small(format!(
+                "Bedrock surface: {} from {} wells. Checked on held-out {:.0} km blocks: typical error {:.0} m (RMSE {:.0} m); {:.0}% of held-out wells inside the 95% band.",
+                s.method,
+                fmt_int(s.wells),
+                s.cv_block_m / 1000.0,
+                s.cv_mae_m,
+                s.cv_rmse_m,
+                s.cv_cover_95 * 100.0
+            ));
+        }
+        ui.add_space(8.0);
+        section_ui::legend(ui);
     }
 
     fn legend(&self, ui: &mut egui::Ui) {
@@ -658,6 +736,7 @@ impl App {
         }
         let centre = rect.center();
         let rel_of = |p: Pos2| [p.x - centre.x, p.y - centre.y];
+        let mut section_used = false;
 
         if let Some(mut b) = self.bench.take() {
             let step = b.camera(now, self);
@@ -670,9 +749,23 @@ impl App {
             if let Some(c) = step.camera {
                 self.cam = c;
             }
+            if let Some(l) = step.section {
+                self.bench_set_section(l);
+            }
             self.pointer = None;
         } else {
-            if resp.dragged() {
+            // The section tool gets first pick of drags (vertices) and clicks (drawing).
+            if self.open.is_some() {
+                section_used = self.section.map_input(ui, &resp, &self.cam, centre);
+                if let Some(p) = resp.hover_pos() {
+                    if self.section.over_vertex(&self.cam, centre, p) {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    } else if self.section.drawing {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
+                }
+            }
+            if resp.dragged() && !section_used {
                 let d = resp.drag_delta();
                 self.cam.pan([d.x, d.y]);
                 self.flight = None;
@@ -685,7 +778,7 @@ impl App {
                     self.cam.zoom_at(rel_of(p), f);
                     self.flight = None;
                 }
-                if resp.double_clicked() {
+                if resp.double_clicked() && !section_used && !self.section.drawing {
                     let mut to = self.cam;
                     to.zoom_at(rel_of(p), 2.5);
                     self.fly(to, now);
@@ -708,8 +801,11 @@ impl App {
                 .position(|c| c.contains(w[0], w[1]))
         });
         if resp.clicked()
+            && !section_used
+            && !self.section.drawing
             && let Some(h) = self.hovered
             && self.state.counties[h].ready()
+            && self.focus != Some(h)
         {
             let ctx = ui.ctx().clone();
             self.open_county(h, &ctx, now);
@@ -761,11 +857,20 @@ impl App {
         painter.add(map_callback(rect, fr));
 
         self.draw_outlines(&painter, rect);
+        if let Some(o) = &self.open {
+            if self.show_wells {
+                draw_wells(&painter, &self.cam, centre, rect, &o.data);
+            }
+            self.section
+                .draw_map(&painter, &self.cam, centre, &o.data, resp.hover_pos());
+        }
         self.draw_scale_bar(&painter, rect);
 
         if self.bench.is_none()
             && let Some(h) = self.hovered
             && !resp.dragged()
+            && !self.section.drawing
+            && self.focus != Some(h)
         {
             let c = &self.state.counties[h];
             let open = self.focus == Some(h);
@@ -940,6 +1045,10 @@ impl App {
             .is_some_and(|o| o.idx == idx && o.layer.resident() > 0)
     }
 
+    pub(crate) fn bench_set_section(&mut self, line: Vec<[f64; 2]>) {
+        self.section.set_line(line);
+    }
+
     pub(crate) fn bench_viewport(&self) -> [f32; 2] {
         self.map_size
     }
@@ -954,6 +1063,9 @@ impl App {
     /// `--screenshot`: once nothing has been loading or moving for a while,
     /// grab the window, save it and close.
     fn screenshot_step(&mut self, ctx: &egui::Context) {
+        if self.section.is_dirty() {
+            return;
+        }
         let busy = self.loading() || self.flight.is_some();
         let Some(s) = &mut self.shot else {
             return;
@@ -983,5 +1095,62 @@ impl App {
                 }),
             ));
         }
+    }
+}
+
+/// Logged wells as dots once zoomed in far enough to tell them apart:
+/// dark blue if the well reaches bedrock, grey otherwise.
+fn draw_wells(painter: &egui::Painter, cam: &Camera, centre: Pos2, rect: Rect, c: &CountyData) {
+    if cam.mpp > 40.0 {
+        return;
+    }
+    let o = c.meta.origin;
+    let r = if cam.mpp < 8.0 { 2.6 } else { 1.8 };
+    for (k, p) in c.logged_xy.iter().enumerate() {
+        let s = cam.screen_of([p[0] + o[0], p[1] + o[1]]);
+        let q = Pos2::new(centre.x + s[0], centre.y + s[1]);
+        if !rect.contains(q) {
+            continue;
+        }
+        let rock = c.wells.flags[c.logged_row[k]] & well_flag::REACHES_BEDROCK != 0;
+        let col = if rock {
+            Color32::from_rgb(25, 55, 120)
+        } else {
+            Color32::from_rgba_unmultiplied(60, 60, 60, 170)
+        };
+        painter.circle_filled(q, r, col);
+    }
+}
+
+impl App {
+    /// `--export`: write the start-up section as SVG or PNG, then close.
+    fn export_step(&mut self, ctx: &egui::Context) {
+        let Some((path, requested)) = self.export.clone() else {
+            return;
+        };
+        let Some(o) = &self.open else {
+            return;
+        };
+        if self.section.is_dirty() || self.section.section.is_none() {
+            return;
+        }
+        let name = self.state.counties[o.idx].name.clone();
+        if path.ends_with(".svg") {
+            match self.section.write_svg(&o.data, &name, &path) {
+                Ok(()) => println!("saved {path}"),
+                Err(e) => eprintln!("export failed: {e}"),
+            }
+        } else if !requested {
+            if self.section.request_png(ctx, path.clone()) {
+                self.export = Some((path, true));
+            }
+            return;
+        } else if self.section.png_pending() {
+            return;
+        } else {
+            println!("{}", self.section.message().unwrap_or("export finished"));
+        }
+        self.export = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 }

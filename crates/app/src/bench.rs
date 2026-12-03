@@ -16,6 +16,7 @@ use std::time::Instant;
 const WARMUP_S: f64 = 1.5;
 const STATE_S: f64 = 8.0;
 const COUNTY_S: f64 = 12.0;
+const SECTION_S: f64 = 8.0;
 const LOAD_TIMEOUT_S: f64 = 60.0;
 const BENCH_COUNTY: &str = "Dakota";
 
@@ -25,12 +26,15 @@ enum Phase {
     State,
     Load,
     County,
+    Section,
     Done,
 }
 
 pub struct Step {
     pub camera: Option<Camera>,
     pub open: Option<usize>,
+    /// Section line to set this frame.
+    pub section: Option<Vec<[f64; 2]>>,
 }
 
 pub enum Action {
@@ -51,6 +55,9 @@ pub struct Bench {
     samples: Vec<Sample>,
     report: Vec<String>,
     pixels: [f32; 2],
+    /// Section sampling times (ms) during the section phase.
+    section_ms: Vec<f64>,
+    computes: u64,
 }
 
 impl Default for Bench {
@@ -63,6 +70,8 @@ impl Default for Bench {
             samples: Vec::new(),
             report: Vec::new(),
             pixels: [0.0; 2],
+            section_ms: Vec::new(),
+            computes: 0,
         }
     }
 }
@@ -87,6 +96,7 @@ impl Bench {
         let mut step = Step {
             camera: None,
             open: None,
+            section: None,
         };
         match self.phase {
             Phase::Warmup => {
@@ -150,6 +160,39 @@ impl Bench {
                 });
                 if t > COUNTY_S {
                     self.finish_phase("county view (streaming 10 m tiles)");
+                    self.enter(Phase::Section, now);
+                }
+            }
+            Phase::Section => {
+                // Drag the middle vertex of a three-point line around the county;
+                // the section is resampled every frame.
+                let (_, b) = app.bench_county(BENCH_COUNTY).unwrap();
+                step.camera = Some(Camera::fit(&b, app.bench_viewport(), 0.06));
+                let (cx, cy) = ((b.xmin + b.xmax) / 2.0, (b.ymin + b.ymax) / 2.0);
+                let th = 2.0 * PI * t / 4.0;
+                step.section = Some(vec![
+                    [b.xmin + 0.1 * b.width(), cy],
+                    [
+                        cx + 0.3 * b.width() * th.cos(),
+                        cy + 0.35 * b.height() * th.sin(),
+                    ],
+                    [b.xmax - 0.1 * b.width(), cy],
+                ]);
+                if t > SECTION_S {
+                    self.finish_phase("dragging a section vertex (section resampled every frame)");
+                    let mut v = self.section_ms.clone();
+                    v.sort_by(f64::total_cmp);
+                    if !v.is_empty() {
+                        let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
+                        self.report.push(format!(
+                            "section sampling: {} sections, p50 {:.2} ms, p95 {:.2} ms, p99 {:.2} ms, max {:.2} ms",
+                            v.len(),
+                            q(0.5),
+                            q(0.95),
+                            q(0.99),
+                            v[v.len() - 1]
+                        ));
+                    }
                     self.phase = Phase::Done;
                 }
             }
@@ -159,11 +202,22 @@ impl Bench {
     }
 
     /// Record the frame that just ran.
-    pub fn after_frame(&mut self, state: &LayerStats, county: Option<&LayerStats>) -> Action {
+    pub fn after_frame(
+        &mut self,
+        state: &LayerStats,
+        county: Option<&LayerStats>,
+        section: (u64, f64),
+    ) -> Action {
+        if section.0 > self.computes {
+            if self.phase == Phase::Section {
+                self.section_ms.push(section.1);
+            }
+            self.computes = section.0;
+        }
         let now = Instant::now();
         let dt = self.last.map(|l| (now - l).as_secs_f64() * 1000.0);
         self.last = Some(now);
-        if matches!(self.phase, Phase::State | Phase::County)
+        if matches!(self.phase, Phase::State | Phase::County | Phase::Section)
             && let Some(ms) = dt
         {
             let fallback = state.fallbacks > 0 || county.is_some_and(|c| c.fallbacks > 0);

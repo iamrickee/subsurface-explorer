@@ -257,6 +257,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
+ "engine",
  "geo-core",
  "png",
  "render",
@@ -1854,6 +1855,7 @@ dependencies = [
  "crc32fast",
  "csv",
  "earcutr",
+ "engine",
  "flate2",
  "geo-core",
  "serde",

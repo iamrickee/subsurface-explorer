@@ -146,6 +146,42 @@ frames briefly showed a coarser ancestor tile while a sharper one loaded.
 To force the integrated GPU, set `WGPU_POWER_PREF=low`; for the discrete GPU, set
 `WGPU_POWER_PREF=high`.
 
+## Cross-sections (M4)
+
+The section panel is drawn from a small **scene**: filled strips between two polylines,
+polylines, rectangles and text, in panel coordinates. The same scene is painted with egui
+(triangulated meshes, which egui_wgpu draws on the GPU) and written out as SVG, so the export
+matches the screen exactly. PNG export crops a screenshot of the panel.
+
+**A deviation from spec §9.** The spec sketches the section view as a hand-written wgpu ribbon
+mesh. For a flat 2-D section that would only redo what egui's tessellator already does. It
+would also need a second renderer for SVG. A custom wgpu path is still the plan for the 3-D
+block and fence diagrams (a stretch goal), where it pays off.
+
+**What the section samples** (`engine::section`):
+
+- **Terrain:** from the county DEM at its finest level (10 m), or a coarser level once the line
+  needs more than 4,000 stations. Tiles are decoded on demand and cached.
+- **The baked bedrock surface:** the depth below ground and its standard deviation, bilinear
+  at the same stations.
+- **The distance to the nearest well** the surface was fitted to, from a k-d tree.
+- **Wells:** every logged well within the buffer, projected onto its nearest segment with its
+  distance along the line and its signed offset.
+
+**Speed.** The benchmark's section phase drags the middle vertex of a three-point line around
+Dakota for 8 s and resamples the section every frame. Results, integrated GPU and RTX 5070
+(1650 × 656 px map, section panel open):
+
+| | p50 | p95 | p99 | Worst |
+|---|---|---|---|---|
+| Section sampling (2,454 sections) | 0.65 ms | 1.06 ms | 1.63 ms | 15.9 ms (first section, cold tile decode) |
+| Frame time, integrated GPU | 2.98 ms | 4.49 ms | 6.10 ms | 21.5 ms (1 frame) |
+| Frame time, RTX 5070 | 2.70 ms | 4.33 ms | 5.42 ms | 13.5 ms |
+
+The spec's target is a section update in under 16 ms after a line change; all but the very
+first section met it. Most of each frame goes to egui tessellating the section on the CPU
+(hundreds of well intervals and ~4,000-point strips), not to sampling it.
+
 ## Limits and next steps
 
 - **No laptop measurement yet.** The 60 fps target hasn't been measured on an actual laptop.
@@ -156,5 +192,5 @@ To force the integrated GPU, set `WGPU_POWER_PREF=low`; for the discrete GPU, se
   blurry.
 - **Lakes inside the 10 m county DEMs** are hydro-flattened surfaces with data, so they're
   shaded as flat ground, not drawn as water.
-- **Geology polygons and wells** aren't drawn yet. They are in the packages and the overlay
-  pipeline can already draw triangulated polygons.
+- **Geology polygons** aren't drawn yet. They are in the packages, and the overlay pipeline can
+  already draw triangulated polygons. Wells are drawn as dots with egui once zoomed in.

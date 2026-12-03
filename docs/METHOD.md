@@ -69,15 +69,32 @@ All interpolators sit behind one `Method` type, so they can be swapped and compa
   small diagonal jitter before falling back to the local mean, and fallbacks are counted.
 - Wells within 1 m of each other are merged first.
 
-## Baking
+## Baking and sections
 
-For cross-sections, each surface is evaluated once on a regular grid (default 100 m), with its
-mean and standard deviation; this runs in parallel with rayon. Fitting and baking Dakota's
-bedrock surface takes 0.3 s. Sections then sample the baked grids instead of re-solving the
-kriging system along every line (M4).
+`ingest bake` fits each surface to the package and evaluates it once on a 100 m grid, in
+parallel with rayon. It stores the mean depth and the predictive standard deviation as
+`surfaces/bedrock_depth.bin` and `surfaces/bedrock_depth_sd.bin`, in the tiled `dem.bin`
+format. Fitting and baking takes about half a second per county.
+
+`meta.json` records, for each surface:
+- the model and variogram;
+- the number of wells it was fitted to;
+- its blocked cross-validation scores: Dakota RMSE 18.1 m, 94% of held-out wells inside the
+  95% band.
+
+A cross-section then only samples grids. The ground comes from the 10 m DEM, and the bedrock
+surface is ground − baked depth, with its 95% band. It also shows the distance to the nearest
+well the surface was fitted to, and nearby wells projected onto the line. A section takes
+under a millisecond, so it follows a dragged vertex every frame (RENDERING.md).
 
 ## What the model doesn't do yet
 
+- **The bedrock copies surface relief where wells are sparse.** Because bedrock is modelled
+  as a depth below the ground, relief the bedrock doesn't share is copied onto it until wells
+  say otherwise. Examples are a hill of glacial drift, or a river valley cut into the drift.
+  This shows in sections as bumps in the bedrock under hills. On average the trade is worth
+  it (VALIDATION.md: lower error, and no crossings). A hybrid for M5 could interpolate depth
+  but smooth the ground term over the variogram's range.
 - **"Bedrock is deeper than here" is ignored.** Wells that end in sediment show this, but the
   model doesn't use it. In Dakota, about 16% of these constraints are violated (VALIDATION.md).
   Honouring them as inequality constraints is planned for M5. They matter most for Otter

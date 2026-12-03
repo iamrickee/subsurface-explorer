@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.37.0"
 egui = "0.37.0"
+engine = { path = "../engine" }
 geo-core = { path = "../geo-core" }
 render = { path = "../render" }
 png = "0.18.1"

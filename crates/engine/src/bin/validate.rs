@@ -6,6 +6,7 @@
 //! cargo run --release -p engine --bin validate -- [--data DIR] [County ...]
 //! ```
 
+use engine::bedrock::{self, Obs};
 use engine::cv::{self, Metrics};
 use engine::interp::{Method, merge_colocated};
 use engine::surface::{self, DepthSurface, Hurdle, MIN_THICKNESS_M, ThicknessObs};
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const FOLDS: usize = 5;
-const SEED: u64 = 20261203;
+const SEED: u64 = bedrock::CV_SEED;
 /// Main block size for spatial cross-validation.
 const BLOCK_M: f64 = 5000.0;
 const BLOCKS: [Option<f64>; 4] = [None, Some(2000.0), Some(5000.0), Some(10_000.0)];
@@ -46,15 +47,8 @@ fn methods() -> Vec<Method> {
     ]
 }
 
-/// The default model: ordinary kriging of depth below ground. Universal
-/// kriging's drift extrapolates badly into held-out blocks, and anisotropy
-/// didn't help on Dakota (see docs/VALIDATION.md).
 fn best() -> Method {
-    Method::Kriging {
-        k: 24,
-        anisotropy: false,
-        drift: false,
-    }
+    bedrock::default_method()
 }
 
 struct Pkg {
@@ -108,54 +102,8 @@ impl Pkg {
     }
 }
 
-/// A bedrock observation at a (merged) well location.
-#[derive(Clone, Copy, Debug)]
-struct Obs {
-    p: [f64; 2],
-    depth: f64,
-    ground: f64,
-}
-
-impl Obs {
-    fn elev(&self) -> f64 {
-        self.ground - self.depth
-    }
-}
-
-fn merge(obs: &[Obs]) -> Vec<Obs> {
-    let pts: Vec<[f64; 2]> = obs.iter().map(|o| o.p).collect();
-    let (p, d) = merge_colocated(&pts, &obs.iter().map(|o| o.depth).collect::<Vec<_>>(), 1.0);
-    let (_, g) = merge_colocated(&pts, &obs.iter().map(|o| o.ground).collect::<Vec<_>>(), 1.0);
-    p.into_iter()
-        .zip(d)
-        .zip(g)
-        .map(|((p, depth), ground)| Obs { p, depth, ground })
-        .collect()
-}
-
-const QUALITY: u8 = pick_flag::LOC_POOR | pick_flag::ELEV_SUSPECT;
-
-/// Clean bedrock tops, and "bedrock is below" constraints from good-location wells.
 fn bedrock_obs(pkg: &Pkg) -> (Vec<Obs>, Vec<Obs>) {
-    let (mut tops, mut below) = (Vec::new(), Vec::new());
-    let pk = &pkg.picks;
-    for k in 0..pk.len() {
-        if pk.unit[k] != BEDROCK_TOP {
-            continue;
-        }
-        let w = pk.well[k] as usize;
-        let o = Obs {
-            p: [f64::from(pkg.wells.x[w]), f64::from(pkg.wells.y[w])],
-            depth: f64::from(pk.depth[k]),
-            ground: f64::from(pkg.wells.collar[w]),
-        };
-        if pk.kind[k] == PickKind::Top as u8 && pk.flags[k] == 0 {
-            tops.push(o);
-        } else if pk.kind[k] == PickKind::Below as u8 && pk.flags[k] & QUALITY == 0 {
-            below.push(o);
-        }
-    }
-    (merge(&tops), below)
+    bedrock::observations(&pkg.wells, &pkg.picks)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Debug)]

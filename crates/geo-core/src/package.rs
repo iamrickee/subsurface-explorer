@@ -883,6 +883,31 @@ pub struct RefCheck {
     pub p90_abs_m: f32,
 }
 
+/// A modelled surface baked onto a regular grid: a mean and a standard
+/// deviation grid, each in the tiled `dem.bin` format (one level).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceInfo {
+    /// Short id, e.g. "bedrock".
+    pub id: String,
+    /// What the grids hold, e.g. "depth of the bedrock surface below ground (m)".
+    pub quantity: String,
+    /// Files under `surfaces/`.
+    pub mean_file: String,
+    pub sd_file: String,
+    pub cell: f64,
+    /// Interpolator and fitted variogram, human-readable.
+    pub method: String,
+    pub variogram: String,
+    /// Observations the surface was fitted to.
+    pub wells: usize,
+    /// Spatially blocked cross-validation of the same model (docs/VALIDATION.md).
+    pub cv_block_m: f64,
+    pub cv_mae_m: f64,
+    pub cv_rmse_m: f64,
+    /// Share of held-out wells inside the ±1.96 sd band.
+    pub cv_cover_95: f64,
+}
+
 /// A reference grid stored in the package (same tiled format as `dem.bin`, one level).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reference {
@@ -967,6 +992,10 @@ pub struct Meta {
     pub references: Vec<Reference>,
     pub reference_checks: Vec<RefCheck>,
     pub notes: Vec<String>,
+    /// Modelled surfaces baked onto grids (`surfaces/*.bin`, written by
+    /// `ingest bake`). Absent in packages built before M4.
+    #[serde(default)]
+    pub surfaces: Vec<SurfaceInfo>,
 }
 
 impl Meta {
@@ -1267,6 +1296,7 @@ mod tests {
             references: vec![],
             reference_checks: vec![],
             notes: vec![],
+            surfaces: vec![],
         };
         let s = serde_json::to_string(&m).unwrap();
         assert_eq!(serde_json::from_str::<Meta>(&s).unwrap(), m);
