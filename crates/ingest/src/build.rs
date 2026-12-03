@@ -7,6 +7,7 @@
 
 use crate::arcgis::TileSet;
 use crate::cwi;
+use crate::d01;
 use crate::geom::{self, GeologyBuilder, Polygon};
 use crate::manifest::Manifest;
 use crate::mapping::{self, Assign, Mapping};
@@ -59,11 +60,11 @@ impl Paths {
 
 // ---------------------------------------------------------------- county shape
 
-struct CountyShape {
+pub(crate) struct CountyShape {
     outline: Polygon,
     bbox: Bbox,
     /// Package extent: bbox + buffer, snapped to 30 m (same rule as the fetch).
-    extent: Bbox,
+    pub(crate) extent: Bbox,
 }
 
 pub(crate) fn prop_str(p: &serde_json::Map<String, serde_json::Value>, k: &str) -> String {
@@ -104,7 +105,7 @@ pub(crate) fn status_rows(raw: &Path) -> Result<StatusRows> {
         .context("run `ingest fetch statewide --only atlas-status`")
 }
 
-fn county_shape(rows: &StatusRows, c: County) -> Result<CountyShape> {
+pub(crate) fn county_shape(rows: &StatusRows, c: County) -> Result<CountyShape> {
     let mut bbox = Bbox::empty();
     let mut best: Option<&Polygon> = None;
     for (p, poly) in rows {
@@ -635,9 +636,15 @@ pub fn draft_mapping(data: &Path, c: County, force: bool) -> Result<()> {
     );
     let shape = county_shape(&status_rows(&p.raw)?, c)?;
     let counts = code_counts(&p.raw.join("cwi/cwidata_nps"), &shape.extent)?;
-    let layer = "Surficial_geology/Surficial_geology_polygons";
-    let path = p.derived.join(format!("{layer}.geojson"));
-    let polys = geom::read_polygons(&path).with_context(|| "run `ingest convert` first")?;
+    let atlas_layer = "Surficial_geology/Surficial_geology_polygons";
+    let atlas_path = p.derived.join(format!("{atlas_layer}.geojson"));
+    let (layer, path) = if atlas_path.is_file() {
+        (atlas_layer, atlas_path)
+    } else {
+        // No converted atlas layer: the statewide D-01 layer, clipped.
+        (d01::LAYER, d01::source(data, c)?.0)
+    };
+    let polys = geom::read_polygons(&path)?;
     let props = &polys.first().context("no surficial polygons")?.0;
     let pick = |cands: &[&str]| {
         cands
@@ -648,9 +655,9 @@ pub fn draft_mapping(data: &Path, c: County, force: bool) -> Result<()> {
     };
     let surf = mapping::Surficial {
         layer: layer.into(),
-        unit_field: pick(&["unit", "map_label", "UNIT", "MAP_LABEL"]),
+        unit_field: pick(&["unit", "map_label", "UNIT", "MAP_LABEL", d01::UNIT_FIELD]),
         desc_field: pick(&["Descriptn", "Description", "DESCRIPTN"]),
-        lith_field: pick(&["Lithology", "LITHOLOGY"]),
+        lith_field: pick(&["Lithology", "LITHOLOGY", d01::LITH_FIELD]),
     };
     ensure!(
         !surf.unit_field.is_empty(),
@@ -697,6 +704,9 @@ pub fn build(data: &Path, c: County) -> Result<()> {
         p.mapping.display(),
         map.county
     );
+    if let Some(why) = &map.exclude {
+        bail!("{c} is excluded in {}: {why}", p.mapping.display());
+    }
     println!("[{c}]");
     if !map.reviewed {
         println!("  note: {} is not marked reviewed", p.mapping.display());
@@ -825,10 +835,14 @@ pub fn build(data: &Path, c: County) -> Result<()> {
 
     // Geology
     let derived = Derived::load(&p.derived)?;
-    let layer_rel = format!("{}.geojson", map.surficial.layer);
-    let (geo_path, geo_src) = derived
-        .file(&layer_rel)?
-        .with_context(|| format!("{} not converted; run `ingest convert {c}`", layer_rel))?;
+    let (geo_path, geo_src) = if map.surficial.layer == d01::LAYER {
+        d01::source(data, c)?
+    } else {
+        let layer_rel = format!("{}.geojson", map.surficial.layer);
+        derived
+            .file(&layer_rel)?
+            .with_context(|| format!("{layer_rel} not converted; run `ingest convert {c}`"))?
+    };
     let mut gb = GeologyBuilder::new([origin[0], origin[1]]);
     let s = &map.surficial;
     for (props, poly) in geom::read_polygons(&geo_path)? {
@@ -1281,6 +1295,7 @@ pub fn write_root_manifest(data: &Path) -> Result<()> {
     let rows = status_rows(&data.join("raw"))?;
     let mut counties = Vec::new();
     for c in County::all() {
+        let mut reason_owned: Option<String> = None;
         let mut best = (0u8, CountyStatus::NoAtlas, "No county geologic atlas");
         let mut bbox = Bbox::empty();
         for (p, poly) in &rows {
@@ -1297,6 +1312,13 @@ pub fn write_root_manifest(data: &Path) -> Result<()> {
         }
         ensure!(!bbox.is_empty(), "{c} missing from the atlas status layer");
         let ready = package_size(&data.join("processed").join(c.slug()));
+        let excluded = Mapping::load(&data.join("mappings").join(format!("{}.toml", c.slug())))
+            .ok()
+            .and_then(|m| m.exclude);
+        if let Some(why) = excluded {
+            best = (0, CountyStatus::TooFewWells, "");
+            reason_owned = Some(why);
+        }
         counties.push(CountyEntry {
             name: c.name().into(),
             slug: c.slug(),
@@ -1309,7 +1331,7 @@ pub fn write_root_manifest(data: &Path) -> Result<()> {
             reason: if ready.is_some() {
                 String::new()
             } else {
-                best.2.into()
+                reason_owned.unwrap_or_else(|| best.2.into())
             },
             bbox,
             package_bytes: ready.map(|r| r.1),

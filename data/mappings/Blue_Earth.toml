@@ -1,0 +1,227 @@
+# CWI stratigraphy code mapping for Blue Earth County.
+# Drafted by `ingest mapping` on 2026-12-03 from the codes in the package
+# extent's wells; edit by hand, then set `reviewed = true`.
+# Code meanings: CWI v4 Appendix C.2 (data/raw/cwi/cwi_info/code_str.pdf).
+county = "Blue Earth"
+# Accepted on automated checks 2026-12-03, not reviewed by hand (owner's decision):
+# unrecognised codes 0 of 40482 intervals; bedrock picks - MGS D-04 median 1.10 m, MAD 3.22 m;
+# bedrock model blocked-CV RMSE 18.21 m, 95% band covers 95%.
+reviewed = true
+
+# Bedrock column, top (youngest) first. Quaternary sediments are not
+# units: each interval keeps a material (coarse/fine/...) instead.
+[[unit]]
+id = "kret"
+name = "Cretaceous"  # 486 intervals
+
+[[unit]]
+id = "odcr"
+name = "Decorah Shale"  # 14 intervals
+
+[[unit]]
+id = "opgw"
+name = "Platteville and Glenwood Formations"  # 56 intervals
+
+[[unit]]
+id = "ostp"
+name = "St. Peter Sandstone"  # 133 intervals
+
+[[unit]]
+id = "opdc"
+name = "Prairie du Chien Group"  # 1457 intervals
+
+[[unit]]
+id = "cjdn"
+name = "Jordan Sandstone"  # 1750 intervals
+
+[[unit]]
+id = "cstl"
+name = "St. Lawrence Formation"  # 1715 intervals
+
+[[unit]]
+id = "ctcg"
+name = "Tunnel City Group"  # 1252 intervals
+
+[[unit]]
+id = "cwoc"
+name = "Wonewoc Sandstone"  # 372 intervals
+
+[[unit]]
+id = "cecr"
+name = "Eau Claire Formation"  # 108 intervals
+
+[[unit]]
+id = "cmts"
+name = "Mt. Simon Sandstone"  # 217 intervals
+
+[[unit]]
+id = "pc"
+name = "Precambrian"  # 79 intervals
+
+[surficial]
+layer = "statewide/d01_surficial"
+unit_field = "MapUnit"
+desc_field = "Description"
+lith_field = "lithology"
+
+# Every code in the extent's logs, most frequent first within each group.
+# Value: a material (coarse, fine, organic, fill, sediment, none), a unit
+# id, "upper/lower" for a code spanning two units, or "bedrock" for
+# bedrock of unknown formation. Comment: interval count, meaning.
+[codes]
+
+# Unconsolidated
+QCUG = "fine"           #   3685  Pleistocene clay, gray/blue
+QCUY = "fine"           #   2147  Pleistocene clay, yellow
+RUUK = "sediment"       #   2107  Holocene deposit type unknown, black
+QLUG = "fine"           #   1621  Pleistocene clay + sand, gray/blue
+QFUB = "coarse"         #   1546  Pleistocene sand, brown
+QFUG = "coarse"         #   1211  Pleistocene sand, gray/blue
+QFUU = "coarse"         #    932  Pleistocene sand, colour unknown
+QCUU = "fine"           #    840  Pleistocene clay, colour unknown
+QLUU = "fine"           #    451  Pleistocene clay + sand, colour unknown
+QHUU = "coarse"         #    409  Pleistocene sand + gravel, colour unknown
+QPUG = "fine"           #    396  Pleistocene clay + sand + silt, pebbly, gray/blue
+QLUY = "fine"           #    364  Pleistocene clay + sand, yellow
+QLUB = "fine"           #    306  Pleistocene clay + sand, brown
+QGUU = "coarse"         #    296  Pleistocene gravel, colour unknown
+QCUB = "fine"           #    229  Pleistocene clay, brown
+QFUY = "coarse"         #    226  Pleistocene sand, yellow
+QUUU = "sediment"       #    220  Pleistocene, undifferentiated
+QPUU = "fine"           #    208  Pleistocene clay + sand + silt, pebbly, colour unknown
+RUUU = "sediment"       #    157  Recent, undifferentiated
+QHUB = "coarse"         #    152  Pleistocene sand + gravel, brown
+QFUW = "coarse"         #    135  Pleistocene sand, white
+QGUB = "coarse"         #    134  Pleistocene gravel, brown
+QNUU = "coarse"         #    121  Pleistocene silt + sand/gravel, no clay (silty sand), colour unknown
+RMMF = "fill"           #    108  man-made fill
+QNUB = "coarse"         #     96  Pleistocene silt + sand/gravel, no clay (silty sand), brown
+QBUU = "sediment"       #     93  Pleistocene boulders, colour unknown
+QNUG = "coarse"         #     87  Pleistocene silt + sand/gravel, no clay (silty sand), gray/blue
+QHUG = "coarse"         #     85  Pleistocene sand + gravel, gray/blue
+QPUB = "fine"           #     78  Pleistocene clay + sand + silt, pebbly, brown
+QUUG = "sediment"       #     76  Pleistocene deposit type unknown, gray/blue
+QGUG = "coarse"         #     70  Pleistocene gravel, gray/blue
+QCUL = "fine"           #     51  Pleistocene clay, green
+QJUG = "fine"           #     48  Pleistocene clayey silt / silty clay, gray/blue
+QPUY = "fine"           #     47  Pleistocene clay + sand + silt, pebbly, yellow
+RUUB = "sediment"       #     45  Holocene deposit type unknown, brown
+QCUW = "fine"           #     41  Pleistocene clay, white
+QCUK = "fine"           #     37  Pleistocene clay, black
+QWUU = "fine"           #     35  Pleistocene clay + sand + silt, pebble free, colour unknown
+QTUU = "fine"           #     34  Pleistocene till, colour unknown
+QCUR = "fine"           #     31  Pleistocene clay, red
+QFUL = "coarse"         #     31  Pleistocene sand, green
+QLUW = "fine"           #     30  Pleistocene clay + sand, white
+QWUG = "fine"           #     29  Pleistocene clay + sand + silt, pebble free, gray/blue
+QJUU = "fine"           #     28  Pleistocene clayey silt / silty clay, colour unknown
+QTUG = "fine"           #     28  Pleistocene till, gray/blue
+QGUY = "coarse"         #     26  Pleistocene gravel, yellow
+QBUR = "sediment"       #     19  Pleistocene boulders, red
+QWUB = "fine"           #     17  Pleistocene clay + sand + silt, pebble free, brown
+QHUY = "coarse"         #     16  Pleistocene sand + gravel, yellow
+QLUL = "fine"           #     16  Pleistocene clay + sand, green
+QHUW = "coarse"         #     15  Pleistocene sand + gravel, white
+QFUK = "coarse"         #     14  Pleistocene sand, black
+QJUB = "fine"           #     13  Pleistocene clayey silt / silty clay, brown
+QNUY = "coarse"         #     12  Pleistocene silt + sand/gravel, no clay (silty sand), yellow
+QBUW = "sediment"       #     11  Pleistocene boulders, white
+QJUY = "fine"           #     11  Pleistocene clayey silt / silty clay, yellow
+QUUB = "sediment"       #     10  Pleistocene deposit type unknown, brown
+QHUK = "coarse"         #      8  Pleistocene sand + gravel, black
+QUUK = "sediment"       #      8  Pleistocene deposit type unknown, black
+QIUG = "fine"           #      7  Pleistocene silt, gray/blue
+QIUU = "fine"           #      7  Pleistocene silt, colour unknown
+QPUW = "fine"           #      7  Pleistocene clay + sand + silt, pebbly, white
+QSUK = "organic"        #      7  Pleistocene peat, muck, organic, black
+QBUK = "sediment"       #      6  Pleistocene boulders, black
+QBUG = "sediment"       #      5  Pleistocene boulders, gray/blue
+QBUY = "sediment"       #      5  Pleistocene boulders, yellow
+QGUW = "coarse"         #      5  Pleistocene gravel, white
+QUDB = "sediment"       #      5  Pleistocene deposit type unknown, brown
+QWUK = "fine"           #      5  Pleistocene clay + sand + silt, pebble free, black
+QBUL = "sediment"       #      4  Pleistocene boulders, green
+QFUR = "coarse"         #      4  Pleistocene sand, red
+QJUK = "fine"           #      4  Pleistocene clayey silt / silty clay, black
+QSUU = "organic"        #      4  Pleistocene peat, muck, organic, colour unknown
+QGUK = "coarse"         #      3  Pleistocene gravel, black
+QIUB = "fine"           #      3  Pleistocene silt, brown
+QPUK = "fine"           #      3  Pleistocene clay + sand + silt, pebbly, black
+QPUR = "fine"           #      3  Pleistocene clay + sand + silt, pebbly, red
+QTUB = "fine"           #      3  Pleistocene till, brown
+QUUW = "sediment"       #      3  Pleistocene deposit type unknown, white
+QUUY = "sediment"       #      3  Pleistocene deposit type unknown, yellow
+QWUY = "fine"           #      3  Pleistocene clay + sand + silt, pebble free, yellow
+RSUU = "organic"        #      3  Holocene peat, muck, organic, colour unknown
+RUUY = "sediment"       #      3  Holocene deposit type unknown, yellow
+QBUB = "sediment"       #      2  Pleistocene boulders, brown
+QCUO = "fine"           #      2  Pleistocene clay, orange
+QFUO = "coarse"         #      2  Pleistocene sand, orange
+QFWU = "coarse"         #      2  Pleistocene sand, colour unknown
+QIUL = "fine"           #      2  Pleistocene silt, green
+QLUK = "fine"           #      2  Pleistocene clay + sand, black
+QLUR = "fine"           #      2  Pleistocene clay + sand, red
+RSUK = "organic"        #      2  Holocene peat, muck, organic, black
+RUUG = "sediment"       #      2  Holocene deposit type unknown, gray/blue
+RWUK = "fine"           #      2  Holocene clay + sand + silt, pebble free, black
+QGUL = "coarse"         #      1  Pleistocene gravel, green
+QIUK = "fine"           #      1  Pleistocene silt, black
+QNUL = "coarse"         #      1  Pleistocene silt + sand/gravel, no clay (silty sand), green
+QNUO = "coarse"         #      1  Pleistocene silt + sand/gravel, no clay (silty sand), orange
+QNUW = "coarse"         #      1  Pleistocene silt + sand/gravel, no clay (silty sand), white
+QPUL = "fine"           #      1  Pleistocene clay + sand + silt, pebbly, green
+QRUU = "coarse"         #      1  Pleistocene sand + gravel + broken rock, colour unknown
+QTUY = "fine"           #      1  Pleistocene till, yellow
+QUUR = "sediment"       #      1  Pleistocene deposit type unknown, red
+QWUL = "fine"           #      1  Pleistocene clay + sand + silt, pebble free, green
+
+# Bedrock
+CJDN = "cjdn"           #   1663  Jordan
+CSTL = "cstl"           #   1058  St.Lawrence
+OPDC = "opdc"           #   1000  Prairie du Chien Group
+CSLT = "cstl/ctcg"      #    607  St.Lawrence-Tunnel City
+CTLR = "ctcg"           #    589  Tunnel City/Lone Rock Fm
+KRET = "kret"           #    476  Cretaceous, undifferentiated
+OPOD = "opdc"           #    394  Oneota Fm (Prairie du Chien)
+PUDF = "bedrock"        #    343  Phanerozoic, undifferentiated
+CWOC = "cwoc"           #    340  Wonewoc Sandstone
+CMTS = "cmts"           #    203  Mt.Simon
+OSTP = "ostp"           #    123  St.Peter
+CECR = "cecr"           #    100  Eau Claire
+PESX = "pc"             #     58  Sioux Quartzite
+CJSL = "cjdn/cstl"      #     50  Jordan-St.Lawrence
+OPCJ = "opdc/cjdn"      #     35  Prairie du Chien-Jordan
+CTCG = "ctcg"           #     30  Tunnel City Group
+CTCW = "ctcg/cwoc"      #     24  Tunnel City-Wonewoc
+OGWD = "opgw"           #     24  Glenwood
+OPVL = "opgw"           #     24  Platteville
+OPSH = "opdc"           #     15  Shakopee Fm (Prairie du Chien)
+ODCR = "odcr"           #     13  Decorah
+CAMB = "bedrock"        #     11  Cambrian, undifferentiated
+KREG = "kret"           #     10  Cretaceous regolith
+OSPC = "ostp/opdc"      #      8  St.Peter-Prairie du Chien
+PCCR = "pc"             #      8  Precambrian crystalline rocks
+CEMS = "cecr/cmts"      #      7  Eau Claire-Mt.Simon
+CWMS = "cwoc/cmts"      #      7  Wonewoc-Mt.Simon
+OPGW = "opgw"           #      5  Platteville-Glenwood
+PCUU = "pc"             #      4  Precambrian, undifferentiated
+OOCV = "opdc"           #      3  Oneota/Coon Valley Mbr
+PMFL = "pc"             #      3  Fond du Lac Formation
+PMVU = "pc"             #      3  Middle Proterozoic rock (named unit)
+UREG = "bedrock"        #      3  weathering residuum, age unknown
+CJTC = "cjdn/ctcg"      #      2  Jordan-Tunnel City
+OPNR = "opdc"           #      2  Shakopee/New Richmond Mbr
+PAUD = "pc"             #      2  Archean rocks undivided
+CWEC = "cwoc/cecr"      #      1  Wonewoc-Eau Claire
+ODPL = "odcr/opgw"      #      1  Decorah-Platteville
+OGCM = "bedrock"        #      1  Galena/Cummingsville Mbr
+OGSP = "opgw/ostp"      #      1  Glenwood-St.Peter
+OPSP = "opgw/ostp"      #      1  Platteville-St.Peter
+PMSC = "pc"             #      1  Middle Proterozoic rock (named unit)
+
+# No geologic information
+"" = "none"             #   6121  (no interpretation)
+NRCD = "none"           #     31  no record
+PVMT = "none"           #      3  pavement
+PITT = "none"           #      2  pit
+INDT = "none"           #      1  indeterminate aquifer

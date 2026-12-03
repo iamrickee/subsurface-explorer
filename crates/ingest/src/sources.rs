@@ -579,6 +579,8 @@ pub struct CountyOpts {
     pub atlas_all: bool,
     /// Include the large `Quaternary_grids.gdb` unit grids.
     pub quaternary_grids: bool,
+    /// Skip the atlas archives altogether (clips only).
+    pub no_atlas: bool,
 }
 
 /// Which atlas archive members we keep by default: vector and raster GIS data
@@ -684,6 +686,10 @@ pub fn county(ctx: &mut Ctx, c: County, o: CountyOpts) -> Result<()> {
     }
     ctx.man.save()?;
 
+    if o.no_atlas {
+        println!("  atlas archives skipped (--no-atlas)");
+        return Ok(());
+    }
     let idx = load_index(&ctx.raw, c)?;
     let zips: Vec<&Bitstream> = idx
         .items

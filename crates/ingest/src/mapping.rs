@@ -310,7 +310,8 @@ pub struct UnitDef {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surficial {
-    /// Converted atlas layer, relative to data/derived/atlas/<Slug>/, without `.geojson`.
+    /// Converted atlas layer, relative to data/derived/atlas/<Slug>/, without
+    /// `.geojson`; or `statewide/d01_surficial` for the clipped statewide layer.
     pub layer: String,
     pub unit_field: String,
     pub desc_field: String,
@@ -322,6 +323,9 @@ pub struct Surficial {
 struct File {
     county: String,
     reviewed: bool,
+    /// Set to leave the county out (no package), with the reason shown in the app.
+    #[serde(default)]
+    exclude: Option<String>,
     #[serde(rename = "unit")]
     units: Vec<UnitDef>,
     surficial: Surficial,
@@ -341,6 +345,7 @@ pub struct Assign {
 pub struct Mapping {
     pub county: String,
     pub reviewed: bool,
+    pub exclude: Option<String>,
     pub units: Vec<UnitDef>,
     pub surficial: Surficial,
     pub codes: HashMap<String, Assign>,
@@ -414,6 +419,7 @@ impl Mapping {
         Ok(Mapping {
             county: f.county,
             reviewed: f.reviewed,
+            exclude: f.exclude,
             units: f.units,
             surficial: f.surficial,
             codes,

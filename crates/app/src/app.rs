@@ -414,6 +414,7 @@ fn status_colour(s: CountyStatus) -> Color32 {
     match s {
         CountyStatus::Ready => Color32::from_rgb(38, 110, 190),
         CountyStatus::Available => Color32::from_rgb(150, 150, 150),
+        CountyStatus::TooFewWells => Color32::from_rgb(135, 135, 135),
         CountyStatus::InProgress => Color32::from_rgb(120, 120, 120),
         CountyStatus::NoDigitalData => Color32::from_rgb(105, 105, 105),
         CountyStatus::NoAtlas => Color32::from_rgb(90, 90, 90),
@@ -424,6 +425,7 @@ fn status_label(s: CountyStatus) -> &'static str {
     match s {
         CountyStatus::Ready => "Ready to explore",
         CountyStatus::Available => "Atlas available, not processed yet",
+        CountyStatus::TooFewWells => "Too few wells reach bedrock",
         CountyStatus::InProgress => "Atlas in progress",
         CountyStatus::NoDigitalData => "Atlas has no digital data",
         CountyStatus::NoAtlas => "No county atlas",
@@ -725,6 +727,7 @@ impl App {
         for s in [
             CountyStatus::Ready,
             CountyStatus::Available,
+            CountyStatus::TooFewWells,
             CountyStatus::InProgress,
             CountyStatus::NoDigitalData,
             CountyStatus::NoAtlas,

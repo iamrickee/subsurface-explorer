@@ -101,8 +101,9 @@ runs use real time.
 | State view: manifest, 250 m terrain, 87 county outlines, rivers, lakes and roads | 6.9 MB | 8 MB |
 | Dakota County package: terrain 42.2 MB; wells, logs and model surfaces 7.4 MB; rivers, lakes and roads 0.3 MB | 50.0 MB | 100 MB |
 | Otter Tail County package: terrain 90.3 MB; wells, logs and model surfaces 3.8 MB; rivers, lakes and roads 0.7 MB | 94.9 MB | 100 MB |
+| The other 47 county packages | 20–95 MB, except St. Louis 295 MB, Cass 153 MB and Lake 110 MB | 100 MB |
 
-`ingest publish` checks the data rows against these budgets on every publish. For a visitor on a
+`ingest publish` checks the data rows against these budgets on every publish. Three packages are over the county budget at present. Their lidar terrain must be loaded by level, or trimmed on the web, before the site goes public (DATA_NOTES §13). For a visitor on a
 50 Mbit/s connection:
 
 - **First map:** about 1.6 s (2.9 MB of compressed WASM plus 6.9 MB of state data).
