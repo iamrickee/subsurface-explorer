@@ -1092,6 +1092,42 @@
       "note": "VRT index of the statewide 0.5 m lidar COGs"
     },
     {
+      "path": "raw/dem/state/dem1_250m_r0c0.tif",
+      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/1st_Generation_DEM_Data/ImageServer/exportImage",
+      "downloaded": "2026-12-03",
+      "size": 11668385,
+      "sha256": "a1caef206145b148651a88c77549411b2e0442162d61498c89a6e723323e8a92",
+      "license": "MnGeo/MnTopo; public state data; attribute MnGeo.",
+      "note": "1st-generation lidar DEM (2008-2012), 250 m nearest-neighbour; fills 2nd-generation gaps in the state base map"
+    },
+    {
+      "path": "raw/dem/state/dem1_250m_r0c1.tif",
+      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/1st_Generation_DEM_Data/ImageServer/exportImage",
+      "downloaded": "2026-12-03",
+      "size": 198265,
+      "sha256": "70015aeb1a94e9c307495b7dc09142c341e67b872220005c918e0b50e988dd02",
+      "license": "MnGeo/MnTopo; public state data; attribute MnGeo.",
+      "note": "1st-generation lidar DEM (2008-2012), 250 m nearest-neighbour; fills 2nd-generation gaps in the state base map"
+    },
+    {
+      "path": "raw/dem/state/dem1_250m_r1c0.tif",
+      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/1st_Generation_DEM_Data/ImageServer/exportImage",
+      "downloaded": "2026-12-03",
+      "size": 5048289,
+      "sha256": "39852058cb382409df39b08f39287dec953d1a91825bf0856c0e826620093e06",
+      "license": "MnGeo/MnTopo; public state data; attribute MnGeo.",
+      "note": "1st-generation lidar DEM (2008-2012), 250 m nearest-neighbour; fills 2nd-generation gaps in the state base map"
+    },
+    {
+      "path": "raw/dem/state/dem1_250m_r1c1.tif",
+      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/1st_Generation_DEM_Data/ImageServer/exportImage",
+      "downloaded": "2026-12-03",
+      "size": 722297,
+      "sha256": "f8354a1c438f5b03731e7508004c0c49eec508309f7d997b5dffefb58bb8bbe9",
+      "license": "MnGeo/MnTopo; public state data; attribute MnGeo.",
+      "note": "1st-generation lidar DEM (2008-2012), 250 m nearest-neighbour; fills 2nd-generation gaps in the state base map"
+    },
+    {
       "path": "raw/dem/state/dem_250m_r0c0.tif",
       "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
       "downloaded": "2026-12-01",

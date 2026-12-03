@@ -245,7 +245,7 @@ Bedrock formation coding in the two downloaded pilots (count of coded intervals)
 1. **Decided 2026-12-02:** the owner approved GDAL for one-time extraction only, run through Docker (the official `ghcr.io/osgeo/gdal` image with `gdal_translate`). It converts the atlas FGDB and ArcInfo grids to GeoTIFF, which `ingest` then reads in pure Rust. No crate links GDAL, and there is no local install. The owner considered and dropped a pure-Rust FGDB raster reader: demand is low and GDAL covers the need. Revisit only if the web build needs to read `.gdb` files in the browser. As of 2026-12-02, `geonative-filegdb` 0.4.0 reads vectors only, and no ArcInfo binary-grid crate exists.
 2. ~~Confirm the Quaternary modelling change in §2.~~ **Decided 2026-12-02:** the owner accepted the texture/probability model. Dakota is confirmed as pilot 1, and Otter Tail as pilot 2 (atlas C-55, FGDB only, 1.8 GB zip; 14,393 wells, 5,312 reaching bedrock).
 3. ~~Turn the probe scripts into `ingest fetch`.~~ Done 2026-12-02 (§1a).
-4. Base map: NHD-MN and TIGER/Line proposed (§1). Fetch at M2.
+4. Base map: NHD-MN and TIGER/Line proposed (§1). **Not fetched at M2 (2026-12-03):** the M2 map is hillshade, county lines and a water fill for lakes the DEM leaves empty (§11), which meets the M2 criteria; rivers and roads are still wanted for orientation. **Decided 2026-12-03:** the owner agreed to add them in M7 (polish).
 5. ~~M1 mapping review.~~ **Done 2026-12-03:** the owner reviewed both mappings; packages rebuilt and both pilots pruned (3.76 GB freed).
 6. For M5: the atlas Cambrian tops below the Jordan (Tunnel City, Wonewoc, Eau Claire, Mt. Simon) sit 2–5 m *below* our CWI picks, compared with about 0.4 m for the units above (§10). Find out why (different contact definitions? geophysical picks?) before scoring against them.
 
@@ -346,3 +346,24 @@ Otter Tail is the censored-data case: 99.5% of its bedrock information is "the t
 The upper units agree to about 0.4 m, which confirms the chain. The deeper Cambrian offsets are §9 item 6. Otter Tail's handful of bedrock wells sit about 3.5 m above the atlas surface, which was also drawn from other data (geophysics, sand-and-gravel pits).
 
 **Disk.** A package is about 4% of the raw and converted data behind it: Dakota's 65 MB (with references) against 1,382 MB for `prune`. The statewide bulk (CWI tables, MGS vector layers) adds 2.4 GB, freed by `prune --statewide`.
+
+---
+
+## 11. State base map (M2, 2026-12-03)
+
+`ingest build --state` writes `data/processed/state/`: a 250 m terrain pyramid (`dem.bin`), the 87 county polygons triangulated (`counties.bin`, a `Geology` whose units are the counties) and `meta.json`. In all, 5.4 MB. The app's state view draws it before any county is loaded. `ingest build` (with or without county names) rebuilds it too.
+
+**Source.** 2nd-generation lidar via the ImageServer at 250 m nearest-neighbour (`raw/dem/state/dem_250m`), with gaps filled from the 1st generation at the same grid (`dem1_250m`, newly fetched by `fetch statewide --only state-rasters`, about 17 MB).
+
+**The 2nd-generation 250 m clip has pits.** These are single cells 200–400 m below their neighbours, scattered over the eastern half of the state. Most likely a nearest-neighbour sample landing on one bad pixel in the service's overviews; the 10 m county clips don't show it (§10 RefChecks).
+
+- **Despiking:** 2,667 cells were replaced by their 8-neighbour median. A cell is a spike when it lies more than 100 m below that median; at 250 m no real step is that deep (a unit test keeps a 60 m one-cell gorge).
+- **Cross-generation check:** in 391 more cells, in small clusters, the two generations differ by more than 100 m. In all 391 the 2nd generation was the lower one, so the build keeps the higher value.
+- **What's left:** after both steps, 11 cells inside Minnesota are below 170 m: 9 on Cook County's Lake Superior shoreline (lake bathymetry, about 121 m) and 2 in Pine County (157 m).
+
+**Clipping and colour.**
+- Terrain beyond the state line plus 2 cells (scattered clips of the Dakotas, Wisconsin and Canada) is set to NoData: 101,876 cells.
+- The colour-ramp range is taken from Minnesota cells only, 0.1% trimmed at each end: **199–605 m**.
+- Coverage inside Minnesota is 99.78%. The remaining NoData is large lakes (Mille Lacs, Leech, and others), which the app draws as water.
+
+**County view.** The county DEMs need none of this: their lakes are hydro-flattened surfaces with data, and their RefChecks (§10) agree with the atlas.

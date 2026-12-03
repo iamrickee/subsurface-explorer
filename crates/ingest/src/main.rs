@@ -21,6 +21,7 @@ mod mapping;
 mod net;
 mod prune;
 mod sources;
+mod state;
 mod tiff;
 mod util;
 mod zipr;
@@ -77,10 +78,14 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Build the processed county package(s) in data/processed/ and refresh its manifest.json.
+    /// Build the statewide base map and the processed county package(s) in
+    /// data/processed/, and refresh its manifest.json.
     Build {
         /// County names; default: the pilot counties.
         names: Vec<String>,
+        /// Build only the statewide base map (no county packages).
+        #[arg(long)]
+        state: bool,
     },
     /// Delete raw and converted data that a verified package has made redundant
     /// (re-fetchable; manifest entries are dropped with the files).
@@ -164,7 +169,11 @@ fn main() -> Result<()> {
         Cmd::Mapping { name, force } => {
             build::draft_mapping(&cli.data, counties(&[name])?[0], force)
         }
-        Cmd::Build { names } => {
+        Cmd::Build { names, state } => {
+            state::build(&cli.data)?;
+            if state {
+                return Ok(());
+            }
             let cs = if names.is_empty() {
                 counties(&sources::PILOTS.map(String::from))?
             } else {
