@@ -35,13 +35,23 @@ pub enum Kind {
     Picks = 4,
     Geology = 5,
     Lines = 6,
+    /// A DEM's index in the split (web) layout: level headers, coarse levels inline.
+    DemIndex = 7,
+    /// One chunk of a split DEM's tiles.
+    DemChunk = 8,
 }
 
 #[derive(Debug)]
 pub enum Error {
     Header(String),
-    Truncated { want: usize, at: usize, len: usize },
+    Truncated {
+        want: usize,
+        at: usize,
+        len: usize,
+    },
     Invalid(String),
+    /// A tile of a split DEM whose chunk hasn't been downloaded yet.
+    NotLoaded,
 }
 
 impl fmt::Display for Error {
@@ -55,6 +65,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::Invalid(m) => write!(f, "invalid package data: {m}"),
+            Error::NotLoaded => write!(f, "tile not downloaded yet"),
         }
     }
 }

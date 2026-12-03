@@ -266,8 +266,8 @@ made about it.
       (shaded by its uncertainty) and the wells; orbit, pan and zoom.
 - [x] **More counties.** 49 counties ready: every county with published atlas GIS where enough
       wells reach bedrock.
-- [ ] **Next: public hosting,** once MnGeo confirms the lidar terms. First, the three largest
-      packages (St. Louis, Cass, Lake) need to fit the web size budget.
+- [ ] **Next: public hosting,** once MnGeo confirms the lidar terms. The web build is ready:
+      opening any county downloads 3–20 MB, with terrain detail fetched as you zoom in.
 
 ## Data sources
 

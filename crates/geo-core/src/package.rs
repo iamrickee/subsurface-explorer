@@ -18,7 +18,10 @@ use crate::Bbox;
 use crate::grid::Grid;
 use crate::pack::{self, Kind, Reader, Result, Writer, invalid};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Version of the package as a whole (meta.json `format`).
 pub const FORMAT: u32 = 1;
@@ -152,6 +155,9 @@ fn check_len(name: &str, n: usize, cols: &[(&str, usize)]) -> Result<()> {
 /// Tile edge in cells.
 pub const DEM_TILE: usize = 256;
 const DEM_VERSION: u16 = 1;
+/// Tiles per side of one chunk file in the split (web) layout.
+pub const DEM_CHUNK: usize = 8;
+const DEM_SPLIT_VERSION: u16 = 1;
 /// Quantization code reserved for NoData.
 const Q_NODATA: u16 = u16::MAX;
 
@@ -165,8 +171,9 @@ pub struct DemLevel {
     pub cell: f64,
     pub nx: usize,
     pub ny: usize,
-    /// Compressed tiles, row-major starting from the south-west tile.
-    pub tiles: Vec<Vec<u8>>,
+    /// Compressed tiles, row-major starting from the south-west tile. Empty
+    /// until downloaded for a split DEM's chunked levels (see [`Dem::split`]).
+    pub tiles: Vec<OnceLock<Vec<u8>>>,
 }
 
 impl DemLevel {
@@ -178,6 +185,15 @@ impl DemLevel {
         self.ny.div_ceil(DEM_TILE)
     }
 
+    /// Whether a tile's bytes are here (always, unless the DEM is split).
+    pub fn ready(&self, tx: usize, ty: usize) -> bool {
+        tx < self.tiles_x()
+            && self
+                .tiles
+                .get(ty * self.tiles_x() + tx)
+                .is_some_and(|t| t.get().is_some())
+    }
+
     /// Decode one tile as a grid positioned in package coordinates.
     pub fn tile(&self, tx: usize, ty: usize) -> Result<Grid> {
         let (i0, j0) = (tx * DEM_TILE, ty * DEM_TILE);
@@ -185,7 +201,10 @@ impl DemLevel {
             return invalid(format!("tile ({tx}, {ty}) out of range"));
         }
         let (w, h) = (DEM_TILE.min(self.nx - i0), DEM_TILE.min(self.ny - j0));
-        let data = decode_tile(&self.tiles[ty * self.tiles_x() + tx], w, h)?;
+        let Some(bytes) = self.tiles[ty * self.tiles_x() + tx].get() else {
+            return Err(pack::Error::NotLoaded);
+        };
+        let data = decode_tile(bytes, w, h)?;
         Ok(Grid {
             x0: self.x0 + i0 as f64 * self.cell,
             y0: self.y0 + j0 as f64 * self.cell,
@@ -212,10 +231,49 @@ impl DemLevel {
     }
 }
 
+/// One chunk file of a split DEM: `DEM_CHUNK` × `DEM_CHUNK` tiles of a level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChunkKey {
+    pub level: u8,
+    pub cx: u16,
+    pub cy: u16,
+}
+
+impl ChunkKey {
+    /// Path of the chunk file, relative to the package directory.
+    pub fn file(&self) -> String {
+        format!("dem/{}_{}_{}.bin", self.level, self.cx, self.cy)
+    }
+}
+
+/// Download bookkeeping for a split DEM, shared by everything sampling it.
+#[derive(Default)]
+struct Lazy {
+    requested: Mutex<HashSet<ChunkKey>>,
+    queue: Mutex<Vec<ChunkKey>>,
+    generation: AtomicU64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dem {
     /// Finest first; each level halves the resolution of the one before.
     pub levels: Vec<DemLevel>,
+    lazy: Option<Arc<LazyRef>>,
+}
+
+/// Wrapper so `Dem` keeps `Debug` and `PartialEq` (identity, not contents).
+struct LazyRef(Lazy);
+
+impl PartialEq for LazyRef {
+    fn eq(&self, o: &Self) -> bool {
+        std::ptr::eq(self, o)
+    }
+}
+
+impl std::fmt::Debug for LazyRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Lazy")
+    }
 }
 
 impl Dem {
@@ -236,7 +294,7 @@ impl Dem {
                         for j in j0..j0 + h {
                             vals.extend_from_slice(&g.data[j * g.nx + i0..j * g.nx + i0 + w]);
                         }
-                        tiles.push(encode_tile(&vals, w, quantum));
+                        tiles.push(OnceLock::from(encode_tile(&vals, w, quantum)));
                     }
                 }
                 DemLevel {
@@ -249,7 +307,7 @@ impl Dem {
                 }
             })
             .collect();
-        Dem { levels }
+        Dem { levels, lazy: None }
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -263,7 +321,7 @@ impl Dem {
             w.u32(l.ny as u32);
             w.u32(l.tiles.len() as u32);
             for t in &l.tiles {
-                w.u8s(t);
+                w.u8s(t.get().expect("encoding a split DEM with tiles missing"));
             }
         }
         pack::seal_stored(Kind::Dem, DEM_VERSION, &w.buf)
@@ -281,7 +339,9 @@ impl Dem {
             if nt != nx.div_ceil(DEM_TILE) * ny.div_ceil(DEM_TILE) {
                 return invalid(format!("DEM level {nx}x{ny} has {nt} tiles"));
             }
-            let tiles = (0..nt).map(|_| r.u8s()).collect::<Result<_>>()?;
+            let tiles = (0..nt)
+                .map(|_| r.u8s().map(OnceLock::from))
+                .collect::<Result<_>>()?;
             levels.push(DemLevel {
                 x0,
                 y0,
@@ -292,7 +352,175 @@ impl Dem {
             });
         }
         r.finish()?;
-        Ok(Dem { levels })
+        Ok(Dem { levels, lazy: None })
+    }
+
+    // ------------------------------------------------------------ split layout
+
+    /// Split for the web: an index holding every level's header plus the
+    /// coarsest levels' tiles (as many as fit in `inline_bytes`, and always the
+    /// coarsest), and the finer levels as chunk files of `DEM_CHUNK`² tiles.
+    /// The app downloads the index up front and chunks as the view needs them.
+    pub fn split(&self, inline_bytes: usize) -> (Vec<u8>, Vec<(ChunkKey, Vec<u8>)>) {
+        let size =
+            |l: &DemLevel| -> usize { l.tiles.iter().map(|t| t.get().map_or(0, Vec::len)).sum() };
+        // Levels from `first_inline` (finest inlined) to the coarsest go in the index.
+        let mut first_inline = self.levels.len().saturating_sub(1);
+        let mut total = self.levels.last().map_or(0, size);
+        while first_inline > 0 && total + size(&self.levels[first_inline - 1]) <= inline_bytes {
+            first_inline -= 1;
+            total += size(&self.levels[first_inline]);
+        }
+        let mut w = Writer::default();
+        w.u32(self.levels.len() as u32);
+        let mut chunks = Vec::new();
+        for (k, l) in self.levels.iter().enumerate() {
+            w.f64(l.x0);
+            w.f64(l.y0);
+            w.f64(l.cell);
+            w.u32(l.nx as u32);
+            w.u32(l.ny as u32);
+            let inline = k >= first_inline;
+            w.u8(u8::from(inline));
+            let bytes = |i: usize| {
+                l.tiles[i]
+                    .get()
+                    .expect("splitting a DEM with tiles missing")
+            };
+            if inline {
+                for i in 0..l.tiles.len() {
+                    w.u8s(bytes(i));
+                }
+                continue;
+            }
+            let (ntx, nty) = (l.tiles_x(), l.tiles_y());
+            for cy in 0..nty.div_ceil(DEM_CHUNK) {
+                for cx in 0..ntx.div_ceil(DEM_CHUNK) {
+                    let mut c = Writer::default();
+                    for ty in cy * DEM_CHUNK..((cy + 1) * DEM_CHUNK).min(nty) {
+                        for tx in cx * DEM_CHUNK..((cx + 1) * DEM_CHUNK).min(ntx) {
+                            c.u8s(bytes(ty * ntx + tx));
+                        }
+                    }
+                    let key = ChunkKey {
+                        level: k as u8,
+                        cx: cx as u16,
+                        cy: cy as u16,
+                    };
+                    chunks.push((
+                        key,
+                        pack::seal_stored(Kind::DemChunk, DEM_SPLIT_VERSION, &c.buf),
+                    ));
+                }
+            }
+        }
+        (
+            pack::seal_stored(Kind::DemIndex, DEM_SPLIT_VERSION, &w.buf),
+            chunks,
+        )
+    }
+
+    /// Read a split DEM's index. Chunked levels start empty: samplers see
+    /// [`pack::Error::NotLoaded`], call [`Dem::request`], and the app feeds the
+    /// downloaded chunks to [`Dem::add_chunk`].
+    pub fn decode_index(bytes: &[u8]) -> Result<Dem> {
+        let body = pack::open(bytes, Kind::DemIndex, DEM_SPLIT_VERSION)?;
+        let mut r = Reader::new(&body);
+        let n = r.u32()? as usize;
+        let mut levels = Vec::with_capacity(n.min(32));
+        for _ in 0..n {
+            let (x0, y0, cell) = (r.f64()?, r.f64()?, r.f64()?);
+            let (nx, ny) = (r.u32()? as usize, r.u32()? as usize);
+            let nt = nx.div_ceil(DEM_TILE) * ny.div_ceil(DEM_TILE);
+            let tiles = if r.u8()? == 1 {
+                (0..nt)
+                    .map(|_| r.u8s().map(OnceLock::from))
+                    .collect::<Result<_>>()?
+            } else {
+                (0..nt).map(|_| OnceLock::new()).collect()
+            };
+            levels.push(DemLevel {
+                x0,
+                y0,
+                cell,
+                nx,
+                ny,
+                tiles,
+            });
+        }
+        r.finish()?;
+        if levels.last().is_some_and(|l| !l.ready(0, 0)) {
+            return invalid("split DEM index lacks its coarsest level");
+        }
+        Ok(Dem {
+            levels,
+            lazy: Some(Arc::new(LazyRef(Lazy::default()))),
+        })
+    }
+
+    /// Whether this DEM downloads its finer levels on demand.
+    pub fn is_split(&self) -> bool {
+        self.lazy.is_some()
+    }
+
+    /// Ask for the chunk holding a tile (no-op unless split, or if already asked).
+    pub fn request(&self, level: usize, tx: usize, ty: usize) {
+        let Some(l) = &self.lazy else { return };
+        let key = ChunkKey {
+            level: level as u8,
+            cx: (tx / DEM_CHUNK) as u16,
+            cy: (ty / DEM_CHUNK) as u16,
+        };
+        if l.0.requested.lock().unwrap().insert(key) {
+            l.0.queue.lock().unwrap().push(key);
+        }
+    }
+
+    /// Chunks asked for since the last call (for the app to download).
+    pub fn take_requests(&self) -> Vec<ChunkKey> {
+        self.lazy
+            .as_ref()
+            .map(|l| std::mem::take(&mut *l.0.queue.lock().unwrap()))
+            .unwrap_or_default()
+    }
+
+    /// Forget a request whose download failed, so it is asked for again.
+    pub fn forget_request(&self, key: ChunkKey) {
+        if let Some(l) = &self.lazy {
+            l.0.requested.lock().unwrap().remove(&key);
+        }
+    }
+
+    /// Bumped every time a chunk arrives (to redo work done on coarser data).
+    pub fn generation(&self) -> u64 {
+        self.lazy
+            .as_ref()
+            .map_or(0, |l| l.0.generation.load(Ordering::Acquire))
+    }
+
+    /// Store a downloaded chunk's tiles.
+    pub fn add_chunk(&self, key: ChunkKey, bytes: &[u8]) -> Result<()> {
+        let body = pack::open(bytes, Kind::DemChunk, DEM_SPLIT_VERSION)?;
+        let Some(l) = self.levels.get(key.level as usize) else {
+            return invalid(format!("chunk {key:?}: no such level"));
+        };
+        let (ntx, nty) = (l.tiles_x(), l.tiles_y());
+        let (cx, cy) = (key.cx as usize, key.cy as usize);
+        if cx * DEM_CHUNK >= ntx || cy * DEM_CHUNK >= nty {
+            return invalid(format!("chunk {key:?} out of range"));
+        }
+        let mut r = Reader::new(&body);
+        for ty in cy * DEM_CHUNK..((cy + 1) * DEM_CHUNK).min(nty) {
+            for tx in cx * DEM_CHUNK..((cx + 1) * DEM_CHUNK).min(ntx) {
+                let b = r.u8s()?;
+                let _ = l.tiles[ty * ntx + tx].set(b);
+            }
+        }
+        r.finish()?;
+        if let Some(lz) = &self.lazy {
+            lz.0.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        Ok(())
     }
 }
 
@@ -1190,6 +1418,57 @@ mod tests {
             "{} bytes for {cells} cells",
             bytes.len()
         );
+    }
+
+    #[test]
+    fn split_dem_loads_chunks_on_demand() {
+        // 11 x 2 tiles at the finest level: two chunks across.
+        let g = terrain(2600, 300);
+        let levels = vec![g.clone(), g.downsample2(), g.downsample2().downsample2()];
+        let dem = Dem::from_grids(&levels, 0.01);
+        let (index, chunks) = dem.split(0);
+        // Only the coarsest level is inline with no budget; the other two are chunked.
+        let keys: Vec<ChunkKey> = chunks.iter().map(|c| c.0).collect();
+        assert!(keys.contains(&ChunkKey {
+            level: 0,
+            cx: 1,
+            cy: 0
+        }));
+        assert!(keys.iter().all(|k| k.level < 2));
+        let lazy = Dem::decode_index(&index).unwrap();
+        assert!(lazy.is_split());
+        assert!(lazy.levels[2].ready(0, 0));
+        assert!(!lazy.levels[0].ready(9, 1));
+        assert!(matches!(
+            lazy.levels[0].tile(9, 1),
+            Err(pack::Error::NotLoaded)
+        ));
+        // Asking twice for tiles of the same chunk queues it once.
+        lazy.request(0, 9, 1);
+        lazy.request(0, 10, 0);
+        let want = lazy.take_requests();
+        assert_eq!(
+            want,
+            vec![ChunkKey {
+                level: 0,
+                cx: 1,
+                cy: 0
+            }]
+        );
+        assert!(lazy.take_requests().is_empty());
+        let g0 = lazy.generation();
+        let bytes = &chunks.iter().find(|c| c.0 == want[0]).unwrap().1;
+        lazy.add_chunk(want[0], bytes).unwrap();
+        assert!(lazy.generation() > g0);
+        assert_eq!(
+            lazy.levels[0].tile(9, 1).unwrap(),
+            dem.levels[0].tile(9, 1).unwrap()
+        );
+        assert!(!lazy.levels[0].ready(0, 0), "other chunks stay unloaded");
+        // A generous budget inlines everything.
+        let (all, none) = dem.split(usize::MAX);
+        assert!(none.is_empty());
+        assert!(Dem::decode_index(&all).unwrap().levels[0].ready(0, 0));
     }
 
     #[test]

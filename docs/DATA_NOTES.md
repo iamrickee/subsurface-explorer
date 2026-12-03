@@ -489,9 +489,4 @@ Here the drift is thick and the wells are shallow, as in Otter Tail. A bedrock m
 
 The median of (pick − D-04) is between −0.5 m (Houston) and +2.9 m (Morrison) in every county. D-04 was built from largely the same wells, so this checks the code mapping and the pick logic. It is not an independent accuracy test. The highest RMSEs belong to Pipestone (31 m, from 167 tops over Sioux Quartzite ridges), Sibley (23 m) and Rock (22 m).
 
-**Package sizes and the web budget.** The packages are 20–95 MB, except three that are over the 100 MB web budget because of their lidar terrain:
-- St. Louis: 295 MB, the state's largest county;
-- Cass: 153 MB;
-- Lake: 110 MB.
-
-Desktop is unaffected. Before the public web release, those three need their terrain loaded by level, or a coarser finest level on the web.
+**Package sizes and the web budget.** The packages are 20–95 MB on disk, except three with large lidar terrain: St. Louis (the state's largest county) at 295 MB, Cass at 153 MB and Lake at 110 MB. Desktop reads them whole. The web version downloads terrain detail on demand (docs/WEB.md, "Terrain on demand"), so opening any county downloads 2.7–19.7 MB.

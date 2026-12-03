@@ -130,3 +130,34 @@ pub fn download(name: &str, bytes: &[u8], mime: &str) -> std::result::Result<(),
     let _ = web_sys::Url::revoke_object_url(&url);
     Ok(())
 }
+
+/// Start downloads for the terrain chunks a split DEM has asked for. Each
+/// chunk is tried twice; one that still fails stays coarse until a reload.
+pub fn fetch_dem_chunks(
+    base: &str,
+    slug: &str,
+    dem: &Arc<geo_core::package::Dem>,
+    ctx: &egui::Context,
+) {
+    for key in dem.take_requests() {
+        let url = format!("{base}/{slug}/{}", key.file());
+        let (dem, ctx) = (dem.clone(), ctx.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut last = String::new();
+            for _ in 0..2 {
+                let got = match start(&url) {
+                    Ok(f) => finish(&url, f).await,
+                    Err(e) => Err(e),
+                };
+                match got.and_then(|b| dem.add_chunk(key, &b).map_err(|e| format!("{url}: {e}"))) {
+                    Ok(()) => {
+                        ctx.request_repaint();
+                        return;
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            web_sys::console::warn_1(&format!("terrain chunk: {last}").into());
+        });
+    }
+}

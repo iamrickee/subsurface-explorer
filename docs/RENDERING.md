@@ -45,6 +45,9 @@ Each frame, `TerrainLayer::frame` does the following:
 3. **Decodes in the background.** Tiles are decoded on worker threads (up to four natively).
    The web build decodes a few per frame instead. The request queue is replaced every
    frame, so tiles that have scrolled out of view are never decoded.
+   On the web, the finer levels may not have been downloaded yet (WEB.md, "Terrain on
+   demand"). A tile whose chunk, or a neighbour's chunk, is missing asks for it and is
+   tried again on a later frame, so it is never decoded with a blank border.
 4. **Uploads to a fixed pool of slots.** Decoded tiles go into a fixed pool of GPU texture
    slots: 192 for the state layer, 256 for a county. Each upload is limited per frame and
    recycled least-recently-drawn first.

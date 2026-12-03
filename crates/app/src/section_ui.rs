@@ -38,6 +38,10 @@ pub struct SectionTool {
     /// Sections computed so far (lets the benchmark see each new one).
     pub computes: u64,
     sampler: Option<DemSampler>,
+    /// The last section used coarser terrain while tiles downloaded (web):
+    /// recompute it when more arrive (`dem_gen` is the DEM generation it saw).
+    partial: bool,
+    dem_gen: u64,
     hover_s: Option<f64>,
     message: Option<String>,
     shot: Option<PendingPng>,
@@ -72,6 +76,8 @@ impl Default for SectionTool {
             section: None,
             compute_ms: 0.0,
             computes: 0,
+            partial: false,
+            dem_gen: 0,
             sampler: None,
             hover_s: None,
             message: None,
@@ -266,7 +272,9 @@ impl SectionTool {
 
     /// Recompute the section if the line changed.
     pub fn update(&mut self, c: &CountyData) {
-        if !self.dirty {
+        let dem_gen = c.dem.generation();
+        let refined = self.partial && dem_gen != self.dem_gen;
+        if !self.dirty && !refined {
             self.frames_unchanged = self.frames_unchanged.saturating_add(1);
             return;
         }
@@ -287,6 +295,8 @@ impl SectionTool {
             .sampler
             .get_or_insert_with(|| DemSampler::new(c.dem.clone()));
         let t = Instant::now();
+        self.dem_gen = dem_gen;
+        sampler.take_missed();
         let sec = section::sample(
             &line,
             self.buffer_m,
@@ -314,6 +324,7 @@ impl SectionTool {
         );
         self.compute_ms = t.elapsed().as_secs_f64() * 1000.0;
         self.computes += 1;
+        self.partial = self.sampler.as_mut().is_some_and(|s| s.take_missed());
         self.section = Some(sec);
     }
 
@@ -553,6 +564,7 @@ impl SectionTool {
             let sampler = self
                 .sampler
                 .get_or_insert_with(|| DemSampler::new(c.dem.clone()));
+            self.view3d.exporting = self.shot.is_some();
             self.view3d.show(
                 ui,
                 rect,
