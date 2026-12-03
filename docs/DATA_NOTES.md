@@ -248,6 +248,7 @@ Bedrock formation coding in the two downloaded pilots (count of coded intervals)
 4. Base map: NHD-MN and TIGER/Line proposed (§1). **Not fetched at M2 (2026-12-03):** the M2 map is hillshade, county lines and a water fill for lakes the DEM leaves empty (§11), which meets the M2 criteria; rivers and roads are still wanted for orientation. **Decided 2026-12-03:** the owner agreed to add them in M7 (polish).
 5. ~~M1 mapping review.~~ **Done 2026-12-03:** the owner reviewed both mappings; packages rebuilt and both pilots pruned (3.76 GB freed).
 6. For M5: the atlas Cambrian tops below the Jordan (Tunnel City, Wonewoc, Eau Claire, Mt. Simon) sit 2–5 m *below* our CWI picks, compared with about 0.4 m for the units above (§10). Find out why (different contact definitions? geophysical picks?) before scoring against them.
+7. For M5: wells that end in sediment ("bedrock is deeper than here") aren't used by the M3 models. Fitted to the tops alone, every method violates about 16% of Dakota's 5,075 such constraints, by a median of about 5 m (docs/VALIDATION.md). Otter Tail has 15,375 of them against only 69 clean bedrock tops, so its bedrock model depends on using them.
 
 ---
 
