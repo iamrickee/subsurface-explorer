@@ -5,10 +5,16 @@ The app builds a geologic cross-section on the fly from tens of thousands of wat
 drilling logs. It shows the glacial sediments, the bedrock formations and the buried valleys
 cut into them, and how confident the model is at each depth.
 
-> **Status: early development.** The data pipeline (M0), the compact county packages (M1) and
-> the desktop terrain map (M2) are done: a shaded-relief map of the state with a county picker,
-> and 10 m lidar terrain with contours for the two pilot counties. Interpolation and
-> cross-sections come next. See the [roadmap](#roadmap).
+> **Status: early development.** Done so far:
+>
+> - **M0:** the data pipeline.
+> - **M1:** compact county packages.
+> - **M2:** the desktop terrain map, with a county picker and 10 m lidar terrain for the two
+>   pilot counties.
+> - **M3:** the modelling engine's baseline: kriged bedrock surfaces, validated on held-out
+>   wells.
+>
+> Cross-sections come next. See the [roadmap](#roadmap).
 
 ## What it will do
 
@@ -36,11 +42,10 @@ M6) Trunk for the web build.
 crates/
 ├── geo-core/   Shared types and the county package format (also compiles for the browser).
 ├── ingest/     Downloads source data with provenance and builds the packages.
+├── engine/     Interpolation (IDW, kriging), thickness-based surfaces, blocked cross-validation.
 ├── render/     wgpu map renderer: streamed terrain tiles, in-shader hillshade and contours.
 └── app/        The egui desktop app: state view, county view.
 ```
-
-Planned: `engine` (interpolation and validation, M3).
 
 Highlights of `ingest` so far:
 
@@ -63,6 +68,23 @@ Highlights of `ingest` so far:
 - **Checked end to end.** Dakota's well picks match the Geological Survey's published bedrock
   surfaces to a median of about 0.4 m, which confirms coordinates, elevations and unit
   conversions all line up.
+
+Highlights of `engine`:
+
+- **Thickness-based surfaces, so the layers can never cross.** Bedrock is modelled as a depth
+  below the lidar ground surface, and units that pinch out as a presence probability times
+  log-thickness. Interpolating bedrock elevation directly put bedrock above the ground in 10%
+  of a Dakota grid. The thickness-based approach is also more accurate.
+- **Kriging written from scratch**, with no linear-algebra or geostatistics crates:
+  - variogram fitting with anisotropy;
+  - local ordinary and universal kriging on a k-d tree;
+  - uncertainty that is checked, not assumed: on synthetic fields with a known variogram,
+    95% bands cover 92–98% of held-out points.
+- **Spatially blocked cross-validation.** Holding out whole 5 km blocks, kriging beats IDW and
+  the nearest well in Dakota in all 10 fold assignments (RMSE 17.9 m against 19.0 m and
+  21.4 m). Its 95% band covers 94% of held-out wells. Random per-well folds would have
+  reported errors about twice as small. See [docs/VALIDATION.md](docs/VALIDATION.md) and
+  [docs/METHOD.md](docs/METHOD.md).
 
 Highlights of `render` and `app`:
 
@@ -109,6 +131,12 @@ cargo run --release -p ingest -- build --state
 cargo run --release -p ingest -- prune Dakota --dry-run
 ```
 
+Cross-validate the models on the built packages (writes a Markdown report to stdout):
+
+```sh
+cargo run --release -p engine --bin validate
+```
+
 Then run the app (it reads `data/processed`):
 
 ```sh
@@ -132,11 +160,12 @@ made about it.
 - [x] **M1: County packages.** Compact per-county data the app loads; well-log codes mapped
       to model units.
 - [x] **M2: Terrain map.** Desktop app with shaded relief, pan and zoom, county picker.
-- [ ] **M3: Model baseline.** Bedrock-top surface and sand/gravel probability, with
-      cross-validation.
+- [x] **M3: Model baseline.** Kriged bedrock surface and one unit thickness, with spatially
+      blocked cross-validation against IDW and nearest-well baselines.
 - [ ] **M4: Cross-sections.** Draw a line, get a section with uncertainty and nearby wells.
-- [ ] **M5: Full column.** All bedrock formations and buried valleys, validated against MGS
-      atlas surfaces.
+- [ ] **M5: Full column.** All bedrock formations, buried valleys and the sand-and-gravel
+      probability model; "bedrock is deeper than here" wells used as constraints; validated
+      against MGS atlas surfaces.
 - [ ] **M6: Web version.** WebAssembly build served from static hosting.
 - [ ] **M7: Polish.** Well inspector, shareable views, rivers and roads on the base map, method
       and validation write-ups.
