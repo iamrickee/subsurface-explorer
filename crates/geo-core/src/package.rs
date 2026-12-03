@@ -1097,6 +1097,8 @@ pub enum CountyStatus {
     Ready,
     /// Atlas GIS exists, package not built yet.
     Available,
+    /// Atlas GIS processed, but too few wells reach bedrock for a model.
+    TooFewWells,
     /// Atlas complete but published as PDF only.
     NoDigitalData,
     InProgress,

@@ -1308,87 +1308,6 @@
       "note": "CWI v4, non-public-supply wells"
     },
     {
-      "path": "raw/dem/Pipestone/dem_10m_r0c0.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 13765537,
-      "sha256": "3f69203eadcda8e6fe4e3279869641e9f2ae38b81b2cc9d6da002da6dc510f81",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r0c1.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 14748577,
-      "sha256": "cedaa0d172f7d3f0e0038dc8e63345b6f2c2a31f960c0e47c3a586632b9f1b25",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r0c2.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 1967497,
-      "sha256": "94006f4dbed31be9d33d97cdd10a6f3732ca1a0d03e52165d852243f77587c60",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r1c0.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 13568929,
-      "sha256": "8576a3f60f649bcfa5559c2548af051f3db3105839f4b2f18144980254e29fcc",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r1c1.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 14748577,
-      "sha256": "dcd258809ff998830e1a00c9ff59f5b4100127a69318aa27157a47d57b2bd28e",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r1c2.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 1967497,
-      "sha256": "21806533b2f58da655b6a7a8e444649b75706544a71b5bc8c365a7a0550f356c",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r2c0.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 6817881,
-      "sha256": "3ffb1be03b5673573a6144b7acdb52932e664ff4dace5b08e35cb203efdc6e9c",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r2c1.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 7866457,
-      "sha256": "3a09c33ec661ab38a6b1ca50eedb57a8182bb0d24a8d861d125a8458b312a56e",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/dem/Pipestone/dem_10m_r2c2.tif",
-      "url": "https://enterprise.gisdata.mn.gov/agsimg/rest/services/MnTopo/Gen_2_2M_DEM/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 1049881,
-      "sha256": "d21f5576349b5a009bbff5ee72bb8fc5a86402b4805214deadc6446c0ef0f74d",
-      "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
-      "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
       "path": "raw/dem/seamless_0p5m.vrt",
       "url": "https://g46prsaddst01.blob.core.windows.net/mntopo/dem_100k/2nd_Generation_Seamless_Lidar_DEM.vrt",
       "downloaded": "2026-12-01",
@@ -1468,24 +1387,6 @@
       "sha256": "9f3fc9c48eb4251b3002e99fdbdca04e3c142c889f39ba18a1ac908f8f9e1fe0",
       "license": "MnGeo/MnTopo; license not specified ('See Disclaimer'); attribute MnGeo. TODO confirm.",
       "note": "nearest-neighbour clip; bbox in GeoTIFF tags"
-    },
-    {
-      "path": "raw/mgs_statewide/Pipestone/d03_depth_to_bedrock_30m_r0c0.tif",
-      "url": "https://mgs-gispub.mngs.umn.edu/arcgis/rest/services/mosaics/D_03_Depth_to_Bedrock_2025/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 7800936,
-      "sha256": "f482121a92b9b384492c641f4b757fa28ebc001f15597c11e80d328dc0318f5a",
-      "license": "No restrictions; please reference the Minnesota Geological Survey.",
-      "note": "values in FEET"
-    },
-    {
-      "path": "raw/mgs_statewide/Pipestone/d04_bedrock_topo_30m_r0c0.tif",
-      "url": "https://mgs-gispub.mngs.umn.edu/arcgis/rest/services/mosaics/D_04_Minnesota_Bedrock_Topography_2025/ImageServer/exportImage",
-      "downloaded": "2026-12-01",
-      "size": 7800936,
-      "sha256": "3a2205f4b928b2a1cb5ffbb3b17fb80691193bbe2c906e58a6326c202d214890",
-      "license": "No restrictions; please reference the Minnesota Geological Survey.",
-      "note": "values in FEET"
     },
     {
       "path": "raw/mgs_statewide/state/d03_depth_to_bedrock_250m_r0c0.tif",

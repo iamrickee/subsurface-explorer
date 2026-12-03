@@ -11,6 +11,7 @@ Everything lives in `data/raw/` (not version-controlled). Provenance is in `data
 cargo run --release -p ingest -- fetch all        # statewide sources + pilot counties (Dakota, Otter Tail)
 cargo run --release -p ingest -- fetch statewide --only cwi,surficial-geology
 cargo run --release -p ingest -- fetch county "Otter Tail" [--quaternary-grids | --atlas-all]
+cargo run --release -p ingest -- fetch county Olmsted --no-atlas   # clips only; surficial geology from D-01 (§13)
 cargo run --release -p ingest -- verify            # re-hash every manifest entry, CRC-check atlas members
 ```
 
@@ -400,3 +401,97 @@ The upper units agree to about 0.4 m, which confirms the chain. The deeper Cambr
 The first state build was 6.5 MB, over the 8 MB state-view budget once the terrain is counted. The thresholds above bring it to 1.4 MB. The package's `meta.json` lists the files, the sources and the two attribution lines, and the Data and model panel in the app shows them.
 
 **Known gap.** Streams without "River" in their name, such as named creeks, are not drawn.
+
+---
+
+## 13. More counties (2026-12-03)
+
+The pipeline ran on the other 51 counties whose atlas GIS is out (status 7 or 4 in the atlas status layer). **47 were added, so 49 counties are ready in all.** Four were left out (below). Ramsey and Scott have no finished atlas GIS and were not attempted.
+
+**How the new counties differ from the pilots:**
+
+- **No atlas downloads.** `fetch county <name> --no-atlas` fetches only the lidar and D-03/D-04 clips, about 300 MB per county. The atlases would have been about 76 GB across roughly 50 different layouts (FGDB, e00, shapefiles, ArcInfo grids), for two things the package can get elsewhere:
+  - **Surficial geology.** It comes from the statewide MGS D-01 layer (§1) instead of each atlas's own layer. `ingest` clips it once per county to `derived/d01/<Slug>.geojson`, keeping every polygon that touches the package extent and only the fields `MapUnit`, `Description` and `lithology`. The mapping selects it with `layer = "statewide/d01_surficial"`. The clip is kept after `prune`, so a rebuild doesn't need the 1.3 GB statewide layer again. Geology files come out at 2–11 MB, within the pilots' range (Dakota 1.9 MB, Otter Tail 17 MB).
+  - **Validation references.** The only reference is the statewide D-04 bedrock grid. The atlas's own bedrock surfaces are not used.
+- **Mappings accepted on automated checks, not reviewed by hand.** This was the owner's decision, made on 2026-12-03. `ingest mapping` drafts each mapping as before. A mapping is marked `reviewed = true` only if all three of these pass:
+  1. unrecognised codes cover at most 1% of the logged intervals;
+  2. bedrock picks agree with D-04: median of (pick − D-04) within ±5 m, and MAD at most 10 m;
+  3. the bedrock model's blocked-CV 95% band covers 80–99% of held-out tops.
+
+  The mapping's header records the numbers. Every county that was added had no unrecognised codes. The batch driver was a throwaway shell script that ran `fetch`, `mapping`, `build`, `basemap` and `prune` with these checks in between.
+- **Defaults.** With no county named, `build`, `bake` and `basemap` now run on every county with a mapping, not only the pilots. With no county named, the `validate` binary runs on every built package.
+
+**Left out: too few wells reach bedrock.** Each mapping file has an `exclude = "<reason>"` line, so `build` refuses the county and the default runs skip it. The root manifest gives the county the status `too_few_wells` with that reason, and the app's county picker shows it. `prune` deletes everything else for an excluded county, including the package.
+
+| County | Clean bedrock tops in the extent | Wells in the county | What happened |
+|---|---|---|---|
+| Hubbard | 15 | 7,380 | the bake stopped ("only 15 clean bedrock tops") |
+| Becker | 22 | 6,033 | 95% band covered 100% of held-out tops, a figure 22 points can't support |
+| Wadena | 44 | 2,334 | 95% band covered only 68% |
+| Lincoln | 49 | 575 | 95% band covered only 61% |
+
+Here the drift is thick and the wells are shallow, as in Otter Tail. A bedrock model there would have to lean on the wells that stop in sediment (the constrained surface, §9 item 8). That hasn't been tried.
+
+**Results for the added counties.** Columns:
+- **Tops:** clean bedrock tops in the package extent.
+- **RMSE** and **95% band:** spatially blocked cross-validation of the bedrock surface (ordinary kriging, tops only).
+- **D-04:** median and MAD of (our pick − D-04), in metres.
+
+| County | Tops | RMSE (m) | 95% band | D-04 median / MAD (m) |
+|---|---|---|---|---|
+| Aitkin | 2447 | 12.36 | 86% | 2.29 / 2.93 |
+| Anoka | 14157 | 13.68 | 92% | 2.22 / 3.51 |
+| Benton | 879 | 9.39 | 92% | 1.39 / 2.74 |
+| Blue Earth | 2172 | 18.21 | 95% | 1.10 / 3.22 |
+| Brown | 1078 | 18.84 | 89% | 1.97 / 3.86 |
+| Carlton | 1546 | 13.94 | 85% | 1.48 / 3.47 |
+| Carver | 3533 | 18.35 | 87% | 1.04 / 2.90 |
+| Cass | 2154 | 18.55 | 81% | 2.06 / 3.48 |
+| Chisago | 3181 | 16.63 | 90% | 1.78 / 3.55 |
+| Clay | 221 | 15.33 | 90% | 2.77 / 3.48 |
+| Cook | 2265 | 8.19 | 92% | 0.71 / 3.54 |
+| Crow Wing | 2038 | 15.62 | 88% | 1.96 / 3.71 |
+| Dodge | 1546 | 10.68 | 92% | 0.86 / 1.91 |
+| Fillmore | 2113 | 7.32 | 93% | 2.32 / 4.97 |
+| Goodhue | 4215 | 20.91 | 93% | 0.88 / 2.90 |
+| Hennepin | 12320 | 15.28 | 92% | 1.66 / 2.91 |
+| Houston | 1135 | 13.34 | 95% | -0.48 / 6.53 |
+| Isanti | 2985 | 12.49 | 91% | 1.41 / 2.78 |
+| Kanabec | 1434 | 10.47 | 90% | 1.59 / 3.27 |
+| Kandiyohi | 280 | 17.82 | 94% | 0.86 / 1.89 |
+| Lac Qui Parle | 697 | 13.18 | 95% | 0.86 / 2.15 |
+| Lake | 3011 | 7.25 | 89% | 0.71 / 2.70 |
+| McLeod | 104 | 18.75 | 92% | 1.99 / 3.26 |
+| Meeker | 266 | 16.98 | 88% | 2.29 / 3.66 |
+| Morrison | 1018 | 13.15 | 90% | 2.89 / 3.52 |
+| Mower | 1299 | 9.22 | 93% | 0.88 / 2.36 |
+| Nicollet | 1988 | 19.37 | 95% | 1.49 / 3.33 |
+| Nobles | 179 | 18.73 | 94% | 0.34 / 1.12 |
+| Olmsted | 4946 | 9.94 | 92% | 1.45 / 2.83 |
+| Pine | 2375 | 11.88 | 92% | 1.27 / 3.31 |
+| Pipestone | 167 | 31.19 | 88% | 0.13 / 0.91 |
+| Pope | 62 | 18.44 | 88% | 1.81 / 3.68 |
+| Redwood | 1546 | 11.59 | 93% | 2.07 / 3.79 |
+| Renville | 1146 | 14.31 | 90% | 1.91 / 4.02 |
+| Rice | 2723 | 14.20 | 94% | 0.76 / 3.17 |
+| Rock | 171 | 21.82 | 90% | 0.33 / 1.24 |
+| Sherburne | 4569 | 11.33 | 94% | 2.61 / 3.83 |
+| Sibley | 574 | 23.07 | 94% | 1.47 / 3.38 |
+| St. Louis | 24703 | 9.95 | 91% | 1.39 / 3.25 |
+| Stearns | 1676 | 11.75 | 90% | 1.50 / 3.78 |
+| Steele | 1160 | 9.54 | 94% | 1.42 / 3.19 |
+| Todd | 244 | 17.70 | 91% | 1.62 / 3.69 |
+| Wabasha | 1867 | 12.38 | 88% | 1.47 / 4.33 |
+| Washington | 11850 | 15.13 | 92% | 1.72 / 3.85 |
+| Winona | 2099 | 12.13 | 89% | 0.41 / 5.35 |
+| Wright | 6336 | 14.15 | 92% | 2.15 / 3.38 |
+| Yellow Medicine | 1031 | 15.39 | 93% | 0.93 / 2.07 |
+
+The median of (pick − D-04) is between −0.5 m (Houston) and +2.9 m (Morrison) in every county. D-04 was built from largely the same wells, so this checks the code mapping and the pick logic. It is not an independent accuracy test. The highest RMSEs belong to Pipestone (31 m, from 167 tops over Sioux Quartzite ridges), Sibley (23 m) and Rock (22 m).
+
+**Package sizes and the web budget.** The packages are 20–95 MB, except three that are over the 100 MB web budget because of their lidar terrain:
+- St. Louis: 295 MB, the state's largest county;
+- Cass: 153 MB;
+- Lake: 110 MB.
+
+Desktop is unaffected. Before the public web release, those three need their terrain loaded by level, or a coarser finest level on the web.

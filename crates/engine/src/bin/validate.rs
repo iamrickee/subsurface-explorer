@@ -704,7 +704,15 @@ fn main() {
         }
     }
     if names.is_empty() {
-        names = vec!["Dakota".into(), "Otter Tail".into()];
+        // Every built county package.
+        let mut found: Vec<String> = std::fs::read_dir(&data)
+            .expect("reading the data directory")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().join("wells.bin").is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        names = found;
     }
     println!("# Cross-validation results\n");
     println!(

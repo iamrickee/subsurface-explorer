@@ -1,0 +1,163 @@
+# CWI stratigraphy code mapping for Todd County.
+# Drafted by `ingest mapping` on 2026-12-03 from the codes in the package
+# extent's wells; edit by hand, then set `reviewed = true`.
+# Code meanings: CWI v4 Appendix C.2 (data/raw/cwi/cwi_info/code_str.pdf).
+county = "Todd"
+# Accepted on automated checks 2026-12-03, not reviewed by hand (owner's decision):
+# unrecognised codes 0 of 27196 intervals; bedrock picks - MGS D-04 median 1.62 m, MAD 3.69 m;
+# bedrock model blocked-CV RMSE 17.70 m, 95% band covers 91%.
+reviewed = true
+
+# Bedrock column, top (youngest) first. Quaternary sediments are not
+# units: each interval keeps a material (coarse/fine/...) instead.
+[[unit]]
+id = "kret"
+name = "Cretaceous"  # 64 intervals
+
+[[unit]]
+id = "pc"
+name = "Precambrian"  # 390 intervals
+
+[surficial]
+layer = "statewide/d01_surficial"
+unit_field = "MapUnit"
+desc_field = "Description"
+lith_field = "lithology"
+
+# Every code in the extent's logs, most frequent first within each group.
+# Value: a material (coarse, fine, organic, fill, sediment, none), a unit
+# id, "upper/lower" for a code spanning two units, or "bedrock" for
+# bedrock of unknown formation. Comment: interval count, meaning.
+[codes]
+
+# Unconsolidated
+QCUG = "fine"           #   5195  Pleistocene clay, gray/blue
+QFUG = "coarse"         #   3496  Pleistocene sand, gray/blue
+QFUB = "coarse"         #   2143  Pleistocene sand, brown
+QCUB = "fine"           #   1629  Pleistocene clay, brown
+QFUU = "coarse"         #   1100  Pleistocene sand, colour unknown
+QCUY = "fine"           #   1060  Pleistocene clay, yellow
+RUUK = "sediment"       #    956  Holocene deposit type unknown, black
+QLUG = "fine"           #    790  Pleistocene clay + sand, gray/blue
+QFUY = "coarse"         #    445  Pleistocene sand, yellow
+QLUB = "fine"           #    403  Pleistocene clay + sand, brown
+QCUU = "fine"           #    392  Pleistocene clay, colour unknown
+QLUY = "fine"           #    271  Pleistocene clay + sand, yellow
+RUUU = "sediment"       #    255  Recent, undifferentiated
+QHUB = "coarse"         #    244  Pleistocene sand + gravel, brown
+QHUU = "coarse"         #    232  Pleistocene sand + gravel, colour unknown
+QGUU = "coarse"         #    212  Pleistocene gravel, colour unknown
+QPUG = "fine"           #    194  Pleistocene clay + sand + silt, pebbly, gray/blue
+QLUU = "fine"           #    189  Pleistocene clay + sand, colour unknown
+QHUG = "coarse"         #    185  Pleistocene sand + gravel, gray/blue
+RUUB = "sediment"       #    169  Holocene deposit type unknown, brown
+QUUU = "sediment"       #    164  Pleistocene, undifferentiated
+QGUG = "coarse"         #    161  Pleistocene gravel, gray/blue
+QCUR = "fine"           #    143  Pleistocene clay, red
+QTUU = "fine"           #    143  Pleistocene till, colour unknown
+QTUG = "fine"           #    141  Pleistocene till, gray/blue
+QPUU = "fine"           #    138  Pleistocene clay + sand + silt, pebbly, colour unknown
+QGUB = "coarse"         #    131  Pleistocene gravel, brown
+QPUB = "fine"           #    121  Pleistocene clay + sand + silt, pebbly, brown
+QNUG = "coarse"         #    111  Pleistocene silt + sand/gravel, no clay (silty sand), gray/blue
+QFUR = "coarse"         #    104  Pleistocene sand, red
+QLUR = "fine"           #     85  Pleistocene clay + sand, red
+QNUU = "coarse"         #     82  Pleistocene silt + sand/gravel, no clay (silty sand), colour unknown
+QGUW = "coarse"         #     70  Pleistocene gravel, white
+QNUB = "coarse"         #     70  Pleistocene silt + sand/gravel, no clay (silty sand), brown
+RMMF = "fill"           #     70  man-made fill
+QGUY = "coarse"         #     57  Pleistocene gravel, yellow
+QPUY = "fine"           #     51  Pleistocene clay + sand + silt, pebbly, yellow
+QCUL = "fine"           #     49  Pleistocene clay, green
+QHUY = "coarse"         #     44  Pleistocene sand + gravel, yellow
+QBUU = "sediment"       #     40  Pleistocene boulders, colour unknown
+QCUK = "fine"           #     34  Pleistocene clay, black
+QIUG = "fine"           #     32  Pleistocene silt, gray/blue
+QFUW = "coarse"         #     31  Pleistocene sand, white
+QWUG = "fine"           #     29  Pleistocene clay + sand + silt, pebble free, gray/blue
+QJUU = "fine"           #     22  Pleistocene clayey silt / silty clay, colour unknown
+QUUG = "sediment"       #     18  Pleistocene deposit type unknown, gray/blue
+QWUU = "fine"           #     18  Pleistocene clay + sand + silt, pebble free, colour unknown
+QWUB = "fine"           #     17  Pleistocene clay + sand + silt, pebble free, brown
+QCUW = "fine"           #     14  Pleistocene clay, white
+QJUG = "fine"           #     14  Pleistocene clayey silt / silty clay, gray/blue
+QIUU = "fine"           #     11  Pleistocene silt, colour unknown
+QUUB = "sediment"       #     11  Pleistocene deposit type unknown, brown
+QJUB = "fine"           #     10  Pleistocene clayey silt / silty clay, brown
+QNUK = "coarse"         #     10  Pleistocene silt + sand/gravel, no clay (silty sand), black
+QTUB = "fine"           #     10  Pleistocene till, brown
+QBUK = "sediment"       #      8  Pleistocene boulders, black
+QIUB = "fine"           #      8  Pleistocene silt, brown
+QPUR = "fine"           #      8  Pleistocene clay + sand + silt, pebbly, red
+QUUK = "sediment"       #      8  Pleistocene deposit type unknown, black
+QLUL = "fine"           #      6  Pleistocene clay + sand, green
+QFUK = "coarse"         #      5  Pleistocene sand, black
+QJUY = "fine"           #      5  Pleistocene clayey silt / silty clay, yellow
+QTCU = "fine"           #      5  Pleistocene till, colour unknown
+QUUY = "sediment"       #      5  Pleistocene deposit type unknown, yellow
+RUUY = "sediment"       #      5  Holocene deposit type unknown, yellow
+QBUB = "sediment"       #      4  Pleistocene boulders, brown
+QNUY = "coarse"         #      4  Pleistocene silt + sand/gravel, no clay (silty sand), yellow
+QPUK = "fine"           #      4  Pleistocene clay + sand + silt, pebbly, black
+QSUK = "organic"        #      4  Pleistocene peat, muck, organic, black
+QTUK = "fine"           #      4  Pleistocene till, black
+QWUK = "fine"           #      4  Pleistocene clay + sand + silt, pebble free, black
+RUUG = "sediment"       #      4  Holocene deposit type unknown, gray/blue
+QBUG = "sediment"       #      3  Pleistocene boulders, gray/blue
+QFUL = "coarse"         #      3  Pleistocene sand, green
+QLUK = "fine"           #      3  Pleistocene clay + sand, black
+QFUO = "coarse"         #      2  Pleistocene sand, orange
+QHUR = "coarse"         #      2  Pleistocene sand + gravel, red
+QLUW = "fine"           #      2  Pleistocene clay + sand, white
+QSUG = "organic"        #      2  Pleistocene peat, muck, organic, gray/blue
+QSUU = "organic"        #      2  Pleistocene peat, muck, organic, colour unknown
+QTCB = "fine"           #      2  Pleistocene till, brown
+QTCG = "fine"           #      2  Pleistocene till, gray/blue
+QTUY = "fine"           #      2  Pleistocene till, yellow
+QUUR = "sediment"       #      2  Pleistocene deposit type unknown, red
+QUUW = "sediment"       #      2  Pleistocene deposit type unknown, white
+QBUL = "sediment"       #      1  Pleistocene boulders, green
+QBUR = "sediment"       #      1  Pleistocene boulders, red
+QCUO = "fine"           #      1  Pleistocene clay, orange
+QFDB = "coarse"         #      1  Pleistocene sand, brown
+QGCB = "coarse"         #      1  Pleistocene gravel, brown
+QGUR = "coarse"         #      1  Pleistocene gravel, red
+QHCU = "coarse"         #      1  Pleistocene sand + gravel, colour unknown
+QHUW = "coarse"         #      1  Pleistocene sand + gravel, white
+QJUR = "fine"           #      1  Pleistocene clayey silt / silty clay, red
+QNUL = "coarse"         #      1  Pleistocene silt + sand/gravel, no clay (silty sand), green
+QNUR = "coarse"         #      1  Pleistocene silt + sand/gravel, no clay (silty sand), red
+QPDG = "fine"           #      1  Pleistocene clay + sand + silt, pebbly, gray/blue
+QTUL = "fine"           #      1  Pleistocene till, green
+QUDB = "sediment"       #      1  Pleistocene deposit type unknown, brown
+QWUY = "fine"           #      1  Pleistocene clay + sand + silt, pebble free, yellow
+
+# Bedrock
+PCUU = "pc"             #    151  Precambrian, undifferentiated
+UREG = "bedrock"        #     84  weathering residuum, age unknown
+PEAG = "pc"             #     76  Early Proterozoic rock (named unit)
+PAGU = "pc"             #     50  Archean rock (named unit)
+KREG = "kret"           #     35  Cretaceous regolith
+PCCR = "pc"             #     34  Precambrian crystalline rocks
+KRET = "kret"           #     29  Cretaceous, undifferentiated
+PAMS = "pc"             #     15  Archean rock (named unit)
+PAUD = "pc"             #     14  Archean rocks undivided
+PELF = "pc"             #     13  Early Proterozoic rock (named unit)
+PEPG = "pc"             #      9  Early Proterozoic rock (named unit)
+PAMU = "pc"             #      7  Archean rock (named unit)
+PEMU = "pc"             #      4  Early Proterozoic rock (named unit)
+PEIF = "pc"             #      3  Early Proterozoic rock (named unit)
+PEMS = "pc"             #      3  Early Proterozoic rock (named unit)
+PEUD = "pc"             #      3  Early Proterozoic rocks undivided
+PEPP = "pc"             #      2  Early Proterozoic rock (named unit)
+PAAM = "pc"             #      1  Archean rock (named unit)
+PACH = "pc"             #      1  Archean rock (named unit)
+PAFV = "pc"             #      1  Archean rock (named unit)
+PAGN = "pc"             #      1  Archean rock (named unit)
+PAIF = "pc"             #      1  Archean rock (named unit)
+PEYV = "pc"             #      1  Early Proterozoic rock (named unit)
+
+# No geologic information
+"" = "none"             #   4249  (no interpretation)
+NRCD = "none"           #      3  no record
+PVMT = "none"           #      1  pavement

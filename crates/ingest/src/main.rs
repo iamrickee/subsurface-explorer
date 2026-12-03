@@ -17,6 +17,7 @@ mod basemap;
 mod build;
 mod convert;
 mod cwi;
+mod d01;
 mod geom;
 mod manifest;
 mod mapping;
@@ -84,7 +85,7 @@ enum Cmd {
     /// Build the statewide base map and the processed county package(s) in
     /// data/processed/, and refresh its manifest.json.
     Build {
-        /// County names; default: the pilot counties.
+        /// County names; default: every county with a mapping in data/mappings.
         names: Vec<String>,
         /// Build only the statewide base map (no county packages).
         #[arg(long)]
@@ -93,13 +94,13 @@ enum Cmd {
     /// Fit the modelled surfaces to built packages and store them as grids
     /// (data/processed/<County>/surfaces). Needs only the package.
     Bake {
-        /// County names; default: the pilot counties.
+        /// County names; default: every county with a mapping in data/mappings.
         names: Vec<String>,
     },
     /// Rivers, lakes and roads into the state and county packages
     /// (needs `fetch statewide --only basemap`; works on pruned packages).
     Basemap {
-        /// County names; default: the pilot counties.
+        /// County names; default: every county with a mapping in data/mappings.
         names: Vec<String>,
     },
     /// Assemble the data for the web build: what the app downloads, copied to
@@ -120,6 +121,24 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+/// Every county with a mapping file (`data/mappings/<Slug>.toml`), the
+/// default set for build, bake and basemap; excluded counties are skipped.
+fn mapped(data: &Path) -> Result<Vec<County>> {
+    let mut cs = Vec::new();
+    for e in std::fs::read_dir(data.join("mappings"))? {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == "toml") {
+            if mapping::Mapping::load(&p)?.exclude.is_some() {
+                continue;
+            }
+            let stem = p.file_stem().unwrap().to_string_lossy();
+            cs.push(County::from_name(&stem).ok_or_else(|| anyhow!("unknown county {stem:?}"))?);
+        }
+    }
+    cs.sort_by_key(|c| c.slug());
+    Ok(cs)
 }
 
 fn counties(names: &[String]) -> Result<Vec<County>> {
@@ -159,6 +178,9 @@ struct AtlasArgs {
     /// Extract every member of the atlas archives, including figures and map documents.
     #[arg(long)]
     atlas_all: bool,
+    /// Skip the atlas archives (the package then uses statewide D-01 surficial geology).
+    #[arg(long, conflicts_with_all = ["atlas_all", "quaternary_grids"])]
+    no_atlas: bool,
 }
 
 impl From<&AtlasArgs> for CountyOpts {
@@ -166,6 +188,7 @@ impl From<&AtlasArgs> for CountyOpts {
         CountyOpts {
             atlas_all: a.atlas_all,
             quaternary_grids: a.quaternary_grids,
+            no_atlas: a.no_atlas,
         }
     }
 }
@@ -197,7 +220,7 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             let cs = if names.is_empty() {
-                counties(&sources::PILOTS.map(String::from))?
+                mapped(&cli.data)?
             } else {
                 counties(&names)?
             };
@@ -209,7 +232,7 @@ fn main() -> Result<()> {
         }
         Cmd::Bake { names } => {
             let cs = if names.is_empty() {
-                counties(&sources::PILOTS.map(String::from))?
+                mapped(&cli.data)?
             } else {
                 counties(&names)?
             };
@@ -221,7 +244,7 @@ fn main() -> Result<()> {
         Cmd::Basemap { names } => {
             basemap::state(&cli.data)?;
             let cs = if names.is_empty() {
-                counties(&sources::PILOTS.map(String::from))?
+                mapped(&cli.data)?
             } else {
                 counties(&names)?
             };

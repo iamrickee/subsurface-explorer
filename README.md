@@ -7,7 +7,8 @@ cut into them, and how confident the model is at each depth.
 
 ![Opening Dakota County in the browser, drawing a section and reading it](docs/demo.gif)
 
-> **Status: milestones M0–M8 are done** for the two pilot counties. Done so far:
+> **Status: milestones M0–M8 are done, and 49 of Minnesota's 87 counties are ready to explore.**
+> The milestones were developed on two pilot counties, Dakota and Otter Tail. Done so far:
 >
 > - **M0:** the data pipeline.
 > - **M1:** compact county packages.
@@ -32,7 +33,11 @@ cut into them, and how confident the model is at each depth.
 >   turn and zoom; make the ground see-through to reveal the modelled bedrock surface,
 >   coloured by the formation it cuts and paler where the model is less sure.
 >
-> More counties are next. See the [roadmap](#roadmap).
+> - **More counties:** 47 more counties, from every county with published atlas GIS. Four of
+>   those were left out because too few of their wells reach bedrock for a model; see
+>   [DATA_NOTES §13](docs/DATA_NOTES.md).
+>
+> Public hosting is next. See the [roadmap](#roadmap).
 
 ## What it does
 
@@ -49,7 +54,9 @@ cut into them, and how confident the model is at each depth.
 
 Pilot counties are **Dakota** (a Paleozoic layer-cake with deep buried bedrock valleys, and
 dense wells) and **Otter Tail** (thick glacial drift, where few wells reach bedrock, which makes
-it the hard test).
+it the hard test). The other counties use the same pipeline with the
+statewide surficial geology map in place of each atlas's own, and their log-code mappings are
+accepted on automated checks (DATA_NOTES §13).
 
 ## How it's built
 
@@ -168,13 +175,17 @@ cargo run --release -p ingest -- fetch all
 cargo run --release -p ingest -- fetch statewide --only cwi
 cargo run --release -p ingest -- fetch county Dakota
 
+# Any other county: lidar and MGS clips only, no atlas download (DATA_NOTES §13)
+cargo run --release -p ingest -- fetch county Olmsted --no-atlas
+cargo run --release -p ingest -- mapping Olmsted   # drafts data/mappings/Olmsted.toml
+
 # Re-check every downloaded file against the manifest
 cargo run --release -p ingest -- verify
 
 # Convert atlas geodatabases to GeoTIFF/GeoJSON (needs Docker running)
 cargo run --release -p ingest -- convert Dakota "Otter Tail"
 
-# Build the county packages into data/processed (uses data/mappings/<County>.toml)
+# Build the county packages into data/processed (every county with a data/mappings/<County>.toml)
 cargo run --release -p ingest -- build
 
 # Only the statewide base map the app's state view draws (data/processed/state)
@@ -253,8 +264,10 @@ made about it.
       and validation write-ups.
 - [x] **M8: 3D view.** The section as a curtain in a terrain block, with the bedrock surface
       (shaded by its uncertainty) and the wells; orbit, pan and zoom.
-- [ ] **Next: more counties.** Each needs its log-code mapping reviewed; then public hosting,
-      once MnGeo confirms the lidar terms.
+- [x] **More counties.** 49 counties ready: every county with published atlas GIS where enough
+      wells reach bedrock.
+- [ ] **Next: public hosting,** once MnGeo confirms the lidar terms. First, the three largest
+      packages (St. Louis, Cass, Lake) need to fit the web size budget.
 
 ## Data sources
 

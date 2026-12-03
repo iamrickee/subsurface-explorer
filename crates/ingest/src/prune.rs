@@ -5,6 +5,7 @@
 
 use crate::build;
 use crate::manifest::Manifest;
+use crate::mapping::Mapping;
 use anyhow::{Result, bail};
 use geo_core::county::County;
 use std::fs;
@@ -58,6 +59,35 @@ fn delete(data: &Path, targets: &[Target], dry_run: bool) -> Result<u64> {
 /// Delete a county's clips, atlas extraction and GDAL conversions, after
 /// checking its package re-verifies and was built from a reviewed mapping.
 pub fn county(data: &Path, c: County, dry_run: bool) -> Result<()> {
+    let slug = c.slug();
+    let t = |rel: String| Target {
+        path: data.join(&rel),
+        prefix: rel,
+    };
+    let map_path = data.join("mappings").join(format!("{slug}.toml"));
+    if let Ok(m) = Mapping::load(&map_path)
+        && let Some(why) = m.exclude
+    {
+        // Excluded: nothing to keep, including any package built before the decision.
+        println!("[{c}] excluded ({why})");
+        let targets = [
+            t(format!("raw/dem/{slug}")),
+            t(format!("raw/mgs_statewide/{slug}")),
+            t(format!("raw/atlas/{slug}")),
+            t(format!("derived/atlas/{slug}")),
+            t(format!("processed/{slug}")),
+        ];
+        let n = delete(data, &targets, dry_run)?;
+        println!(
+            "  {:.0} MB {}",
+            n as f64 / 1e6,
+            if dry_run { "would be freed" } else { "freed" }
+        );
+        if !dry_run {
+            build::write_root_manifest(data)?;
+        }
+        return Ok(());
+    }
     let meta = build::verify_package(data, c)?;
     if !meta.mapping_reviewed {
         bail!(
@@ -71,11 +101,6 @@ pub fn county(data: &Path, c: County, dry_run: bool) -> Result<()> {
         meta.files.len(),
         meta.references.len()
     );
-    let slug = c.slug();
-    let t = |rel: String| Target {
-        path: data.join(&rel),
-        prefix: rel,
-    };
     let targets = [
         t(format!("raw/dem/{slug}")),
         t(format!("raw/mgs_statewide/{slug}")),
