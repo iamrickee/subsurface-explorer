@@ -31,7 +31,17 @@ fn dem() -> Dem {
 }
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = wgpu::Instance::default();
+    device_on(wgpu::Backends::all())
+}
+
+/// A device on specific backends, with WebGL2-like limits for GL (the web
+/// fallback's rules: e.g. float textures read without a nearest sampler
+/// come back as zeros).
+fn device_on(backends: wgpu::Backends) -> Option<(wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
         force_fallback_adapter: false,
@@ -303,4 +313,31 @@ fn layers_stack() {
     assert_eq!(centre[3], 255);
     assert_eq!(corner[3], 255, "base layer missing outside the top layer");
     assert_ne!(centre, corner, "top layer should differ from the base");
+}
+
+/// The same ridge on wgpu's OpenGL backend, which follows the same texture
+/// rules as the browser's WebGL2 fallback. Skipped where no GL adapter exists.
+#[test]
+fn renders_on_opengl_like_webgl2() {
+    let Some((device, queue)) = device_on(wgpu::Backends::GL) else {
+        eprintln!("no OpenGL adapter; skipping");
+        return;
+    };
+    let shading = Shading {
+        hillshade: 1.0,
+        contours: false,
+        ramp: [90.0, 125.0],
+        ..Default::default()
+    };
+    let px = render(&device, &queue, &shading);
+    // Opaque terrain, and not the flat colour a zero height gives: the west
+    // and east slopes must differ and the ridge must not be uniform.
+    let row = PX / 4 * 3;
+    let at = |c: u32| px[(row * PX + c) as usize];
+    assert_eq!(at(10)[3], 255);
+    let (w, e) = (
+        lum(at(((-40.0 + 128.0) / MPP) as u32)),
+        lum(at(((40.0 + 128.0) / MPP) as u32)),
+    );
+    assert!(w > e + 20.0, "GL: west {w:.0} vs east {e:.0}");
 }

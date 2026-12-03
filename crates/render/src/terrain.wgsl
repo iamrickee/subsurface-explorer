@@ -1,6 +1,6 @@
 // Terrain: one instanced quad per DEM tile (or ancestor crop). Heights come
 // from an R32Float texture array (one tile per layer, with a one-cell border),
-// read with textureLoad and filtered by hand (R32Float isn't filterable on
+// read texel by texel (nearest sampler) and filtered by hand (R32Float isn't filterable on
 // every backend, WebGL2 included). Hillshade and contours are computed per
 // pixel from the heights, so they stay sharp at any zoom.
 
@@ -23,6 +23,10 @@ struct View {
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var heights: texture_2d_array<f32>;
+// Nearest, non-filtering. Reading through a sampler (not textureLoad) makes
+// WebGL2 set nearest filtering on the texture; otherwise its default filter
+// leaves an R32Float texture "incomplete" and every read returns 0.
+@group(1) @binding(1) var nearest: sampler;
 
 struct Inst {
     @location(0) rect: vec4<f32>,
@@ -58,7 +62,9 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Inst) -> VOut {
 }
 
 fn texel(slot: u32, p: vec2<i32>) -> f32 {
-    return textureLoad(heights, p, i32(slot), 0).r;
+    let size = vec2<f32>(textureDimensions(heights));
+    let uv = (vec2<f32>(p) + vec2<f32>(0.5, 0.5)) / size;
+    return textureSampleLevel(heights, nearest, uv, i32(slot), 0.0).r;
 }
 
 // Bilinear height at padded texel coordinate `uv`; y is 1 if all four taps

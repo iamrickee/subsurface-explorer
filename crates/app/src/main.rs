@@ -1,4 +1,6 @@
-//! Minnesota Subsurface Explorer: the desktop app.
+//! Minnesota Subsurface Explorer: the desktop and web app.
+//!
+//! Natively:
 //!
 //! ```text
 //! subsurface-explorer [--data DIR] [--county NAME] [--camera E,N,MPP] [--section E,N,E,N,...] [--export FILE.svg|.png] [--bench] [--fullscreen] [--screenshot FILE.png]
@@ -10,21 +12,29 @@
 //! and exits. `--camera` starts centred on easting E, northing N (UTM 15N) at
 //! MPP metres per point. `--screenshot` saves the window once everything has
 //! loaded, then exits.
+//!
+//! On the web (`trunk serve`), the data is fetched from `data/` next to the
+//! page (see `ingest publish`), and `?county=NAME` opens a county.
 
 mod app;
 mod bench;
 mod data;
 mod png;
 mod section_ui;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Args {
     data: PathBuf,
     opts: app::Options,
     fullscreen: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn args() -> Result<Args, String> {
     let mut a = Args {
         data: PathBuf::from("data/processed"),
@@ -92,6 +102,7 @@ fn args() -> Result<Args, String> {
     Ok(a)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let a = match args() {
         Ok(a) => a,
@@ -149,4 +160,87 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
+}
+
+/// Web entry point: fetch the state data, then start the app on the
+/// `<canvas id="map">` in index.html. eframe's wgpu renderer uses WebGPU
+/// where the browser has it and falls back to WebGL2 otherwise.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast;
+    console_error_panic_hook::set_once();
+    wasm_bindgen_futures::spawn_local(async {
+        let doc = web_sys::window()
+            .and_then(|w| w.document())
+            .expect("document");
+        let status = |msg: &str| {
+            if let Some(el) = doc.get_element_by_id("loading") {
+                el.set_text_content(Some(msg));
+            }
+        };
+        let state = match web::load_state("data").await {
+            Ok(s) => s,
+            Err(e) => {
+                status(&format!("Couldn't load the map data: {e}"));
+                return;
+            }
+        };
+        // `?county=Dakota` opens a county straight away.
+        let county = web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .and_then(|q| {
+                q.trim_start_matches('?').split('&').find_map(|kv| {
+                    kv.strip_prefix("county=")
+                        .map(|v| v.replace("%20", " ").replace('+', " "))
+                })
+            });
+        let opts = app::Options {
+            county,
+            bench: false,
+            screenshot: None,
+            camera: None,
+            section: None,
+            export: None,
+        };
+        let canvas = doc
+            .get_element_by_id("map")
+            .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            .expect("index.html must contain <canvas id=\"map\">");
+        // `?renderer=webgl` forces the WebGL2 fallback (for testing it on a
+        // browser that has WebGPU).
+        let mut web_options = eframe::WebOptions::default();
+        let query = web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .unwrap_or_default();
+        if query.contains("renderer=webgl")
+            && let eframe::egui_wgpu::WgpuSetup::CreateNew(c) =
+                &mut web_options.wgpu_options.wgpu_setup
+        {
+            c.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+        }
+        let started = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(move |cc| {
+                    app::App::new(cc, state, opts)
+                        .map(|a| Box::new(a) as Box<dyn eframe::App>)
+                        .map_err(|e| e.into())
+                }),
+            )
+            .await;
+        match started {
+            Ok(()) => {
+                if let Some(el) = doc.get_element_by_id("loading") {
+                    el.remove();
+                }
+            }
+            Err(e) => status(&format!(
+                "This browser can't draw the map: it needs WebGPU or WebGL2, and neither is available. \
+                 Try a recent Chrome, Edge, Firefox or Safari, or check that hardware acceleration is on. \
+                 (Details: {})",
+                e.as_string().unwrap_or_else(|| format!("{e:?}"))
+            )),
+        }
+    });
 }

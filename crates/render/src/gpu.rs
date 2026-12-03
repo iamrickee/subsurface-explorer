@@ -181,7 +181,10 @@ impl MapGpu {
         capacities: &[u32],
     ) -> Self {
         let max_layers = device.limits().max_texture_array_layers;
-        let capacities: Vec<u32> = capacities.iter().map(|&c| c.clamp(1, max_layers)).collect();
+        let capacities: Vec<u32> = capacities
+            .iter()
+            .map(|&c| gl_safe_layers(c, max_layers))
+            .collect();
         let uniform_entry = |vis| wgpu::BindGroupLayoutEntry {
             binding: 0,
             visibility: vis,
@@ -200,16 +203,28 @@ impl MapGpu {
         });
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("terrain tiles"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
+            ],
+        });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("terrain heights (nearest)"),
+            ..Default::default()
         });
         let ov_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("overlay"),
@@ -341,10 +356,16 @@ impl MapGpu {
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("terrain tiles"),
                     layout: &tex_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    }],
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&nearest),
+                        },
+                    ],
                 });
                 LayerTex {
                     texture,
@@ -485,14 +506,21 @@ impl MapGpu {
         if f.view.is_some() && !f.instances.is_empty() {
             pass.set_pipeline(&self.terrain);
             pass.set_bind_group(0, &self.view_bg, &[]);
-            pass.set_vertex_buffer(0, self.instances.slice(..));
+            let stride = std::mem::size_of::<Instance>() as u64;
             for (layer, range) in &f.layers {
                 if range.is_empty() {
                     continue;
                 }
                 if let Some(l) = self.layers.get(*layer) {
                     pass.set_bind_group(1, &l.bind_group, &[]);
-                    pass.draw(0..6, range.clone());
+                    // Bind this layer's slice and draw from instance 0: WebGL2 has no
+                    // base-instance support, so `draw(.., n0..n1)` with n0 > 0 fails there.
+                    let (a, b) = (
+                        u64::from(range.start) * stride,
+                        u64::from(range.end) * stride,
+                    );
+                    pass.set_vertex_buffer(0, self.instances.slice(a..b));
+                    pass.draw(0..6, 0..range.end - range.start);
                 }
             }
         }
@@ -553,4 +581,35 @@ pub fn map_callback(rect: egui::Rect, frame: MapFrame) -> egui::Shape {
         rect,
         MapCallback(frame),
     ))
+}
+
+/// A texture-array layer count that OpenGL / WebGL2 will treat as a 2D array.
+/// GL fixes a texture's type when it is created, and wgpu's GL backend infers
+/// it from the size: one layer is a plain 2D texture, and a multiple of six
+/// is a cube-map array (unsupported on WebGL2; every upload then fails and the
+/// terrain reads as zero). So avoid both.
+pub fn gl_safe_layers(want: u32, max: u32) -> u32 {
+    let mut n = want.clamp(2, max.max(2));
+    while n.is_multiple_of(6) && n > 2 {
+        n -= 1;
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gl_safe_layers;
+
+    #[test]
+    fn layer_counts_avoid_gl_cube_arrays_and_plain_2d() {
+        assert_eq!(gl_safe_layers(192, 256), 191);
+        assert_eq!(gl_safe_layers(256, 256), 256);
+        assert_eq!(gl_safe_layers(1, 256), 2);
+        assert_eq!(gl_safe_layers(6, 256), 5);
+        assert_eq!(gl_safe_layers(300, 256), 256);
+        for n in 1..600 {
+            let k = gl_safe_layers(n, 2048);
+            assert!(k >= 2 && !k.is_multiple_of(6));
+        }
+    }
 }

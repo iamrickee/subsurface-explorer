@@ -40,7 +40,7 @@ Each frame, `TerrainLayer::frame` does the following:
    nearest loaded ancestor, cropped to the tile's footprint. Zooming in shows a slightly blurry
    map for a frame or two, never a hole.
 3. **Decodes in the background.** Tiles are decoded on worker threads (up to four natively).
-   The web build will decode a few per frame instead. The request queue is replaced every
+   The web build decodes a few per frame instead. The request queue is replaced every
    frame, so tiles that have scrolled out of view are never decoded.
 4. **Uploads to a fixed pool of slots.** Decoded tiles go into a fixed pool of GPU texture
    slots: 192 for the state layer, 256 for a county. Each upload is limited per frame and
@@ -193,8 +193,7 @@ first section met it. Most of each frame goes to egui tessellating the section o
 
 - **No laptop measurement yet.** The 60 fps target hasn't been measured on an actual laptop.
   The integrated GPU above stands in as a weaker part.
-- **Web build untested.** The renderer compiles for `wasm32-unknown-unknown`, but the web build
-  and its WebGL2 fallback come in M6.
+- **The web build** (M6) runs on WebGPU and WebGL2; the WebGL2 fixes are in [WEB.md](WEB.md).
 - **The state base map is 250 m.** Zoomed into a county that has no package, the terrain is
   blurry.
 - **Lakes inside the 10 m county DEMs** are hydro-flattened surfaces with data, so they're

@@ -1,0 +1,95 @@
+# The web build (M6)
+
+The same app runs in the browser: one Rust codebase, built with Trunk to WebAssembly. It loads
+its data from static files and draws with WebGPU, falling back to WebGL2.
+
+## Building and serving
+
+```sh
+# 1. Assemble the data the app downloads into web/data
+#    (also rewrites the manifest's package sizes and checks the size budget)
+cargo run --release -p ingest -- publish
+
+# 2. Build (or `trunk serve` for a local server on http://127.0.0.1:8765)
+trunk build --release
+```
+
+`dist/` is then the whole site: `index.html`, the `.wasm` and its JS glue, and `data/`. Any
+static host works as long as it serves `.wasm` as `application/wasm`. Gzip or Brotli on the
+host shrinks the WASM by 60–70%; the data files are already compressed.
+
+## How the browser version differs
+
+| | Desktop | Web |
+|---|---|---|
+| Data | read from `data/processed` | fetched from `data/` beside the page, files in parallel |
+| Terrain tiles | decoded on up to 4 threads | decoded on the main thread, 4 per frame |
+| Sand-and-gravel shading | 220 × 140 grid on a background thread | 120 × 80 grid on the main thread, once the line stops moving |
+| Kriging and baking | rayon, in parallel | not needed: the app only samples baked grids |
+| Exports | written to `exports/` | offered as downloads |
+| Opening a county | `--county NAME` | `?county=NAME` in the URL |
+
+The engine compiles to `wasm32-unknown-unknown` without its `parallel` feature, and the app
+uses the same section-sampling code on both. In single-threaded WASM, a 54 km section across
+Dakota sampled in 2.2 ms.
+
+## Graphics: WebGPU first, WebGL2 fallback
+
+eframe's wgpu backend asks for WebGPU, and wgpu falls back to WebGL2 when the browser doesn't
+offer it. WebGPU also needs a secure context: HTTPS, or `localhost`. The status bar shows which
+backend is in use. `?renderer=webgl` forces the fallback for testing.
+
+Three things had to change for WebGL2:
+
+1. **No base instance.** WebGL2 can't start an instanced draw at instance n > 0, so each terrain
+   layer binds its own slice of the instance buffer and draws from instance 0.
+2. **No cube-map arrays.** OpenGL fixes a texture's type when it's created, and wgpu's GL backend
+   infers it from the layer count: a multiple of 6 is taken as a cube-map array. The state layer
+   had 192 tile slots, and on WebGL2 every upload to it failed, so the terrain read as zero (a
+   flat olive map). Slot counts are now kept off multiples of 6 (`gl_safe_layers`).
+3. **Heights are read through a nearest, non-filtering sampler**, not `textureLoad`. On GL that
+   guarantees nearest filtering on the 32-bit float texture.
+
+**How these were found.** All three came out of the browser tests below. The second showed up as
+`GL_INVALID_ENUM: glTexStorage3D: … 0x9009` (`GL_TEXTURE_CUBE_MAP_ARRAY`) in the console. The
+render crate's GPU tests now also run on wgpu's native OpenGL backend.
+
+### Browser test results (2026-12-03, Chrome 158.0.8127.89 headless on Windows, driven over the DevTools protocol)
+
+| Case | Result |
+|---|---|
+| Default (WebGPU) | State map and Dakota render; status bar "WebGPU · 60 fps". |
+| Drawing a section with real mouse events | "Draw section" clicked, a 54 km line dragged across Dakota: the section appears (formations, sand-and-gravel shading, 123 wells), sampled in 2.2 ms. |
+| `?renderer=webgl` (WebGL2) | State map and Dakota render identically; no WebGL errors in the console. |
+| No WebGPU and no WebGL | The page explains that the browser needs WebGPU or WebGL2, instead of staying blank. |
+
+**Not tested:** Firefox and Safari (not installed here); real mobile devices; a deployed host.
+Headless Chrome's virtual clock doesn't advance WebGPU's GPU-process promises, so the WebGPU
+runs use real time.
+
+## Size budget
+
+| Download | Size | Budget |
+|---|---|---|
+| App: WASM | 7.15 MB raw; 2.82 MB gzip; 2.04 MB Brotli | 3 MB compressed |
+| App: JS glue | 156 KB raw; 23 KB gzip | |
+| State view: manifest, 250 m terrain, 87 county outlines | 5.4 MB | 8 MB |
+| Dakota County package: terrain 42.2 MB; wells, logs and model surfaces 7.4 MB | 49.6 MB | 100 MB |
+| Otter Tail County package: terrain 90.3 MB; wells, logs and model surfaces 3.8 MB | 94.1 MB | 100 MB |
+
+`ingest publish` checks the data rows against these budgets on every publish. For a visitor on a
+50 Mbit/s connection:
+
+- **First map:** about 1.3 s (2.8 MB of compressed WASM plus 5.4 MB of state data).
+- **Dakota:** about 8 s more.
+- **Otter Tail:** about 15 s more.
+
+A county's terrain is most of its package, and it all downloads before the county opens. The
+progress bar counts files. That's acceptable on broadband, but it's the obvious next
+improvement:
+
+- write an offset index for `dem.bin`;
+- fetch tiles with HTTP range requests as the view needs them, as the desktop decoder already
+  does from memory.
+
+The first county view would then need a few megabytes, not 50–94.

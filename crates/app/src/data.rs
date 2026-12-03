@@ -1,7 +1,11 @@
 //! Loading the processed data: the statewide base map and manifest at
-//! start-up, county packages on demand (on a background thread natively).
-//! Everything is read from a directory laid out like `data/processed/`; the
-//! web build (M6) will fetch the same files over HTTP.
+//! start-up, county packages on demand.
+//!
+//! Parsing is separate from I/O: every loader takes a `get` function that
+//! returns a file's bytes by its path relative to the data root. Natively
+//! that reads `data/processed/` from disk (county packages on a background
+//! thread); on the web the same files are fetched over HTTP from a static
+//! host (see `web.rs`).
 
 use engine::kdtree::KdTree;
 use geo_core::Bbox;
@@ -9,17 +13,12 @@ use geo_core::grid::Grid;
 use geo_core::package::{
     CountyStatus, Dem, Geology, Intervals, Manifest, Meta, Picks, StateMeta, Wells,
 };
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-fn read(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    serde_json::from_slice(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
+fn parse_json<T: serde::de::DeserializeOwned>(name: &str, bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|e| format!("{name}: {e}"))
 }
 
 /// One county as the state view needs it.
@@ -54,22 +53,30 @@ impl County {
 }
 
 pub struct StateData {
-    pub dir: PathBuf,
+    /// Where the data lives: a directory natively, a URL prefix on the web.
+    pub base: String,
     pub meta: StateMeta,
     pub dem: Arc<Dem>,
     pub counties_mesh: Geology,
     pub counties: Vec<County>,
 }
 
-/// Read `state/` and `manifest.json` from a processed-data directory.
-pub fn load_state(dir: &Path) -> Result<StateData> {
-    let sdir = dir.join("state");
-    let meta: StateMeta = json(&sdir.join("meta.json"))?;
-    let dem =
-        Dem::decode(&read(&sdir.join("dem.bin"))?).map_err(|e| format!("state dem.bin: {e}"))?;
-    let mesh = Geology::decode(&read(&sdir.join("counties.bin"))?)
-        .map_err(|e| format!("state counties.bin: {e}"))?;
-    let manifest: Manifest = json(&dir.join("manifest.json"))?;
+/// Files the state view needs, relative to the data root (fetched on the web).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub const STATE_FILES: [&str; 4] = [
+    "state/meta.json",
+    "state/dem.bin",
+    "state/counties.bin",
+    "manifest.json",
+];
+
+/// Build the state data from its files.
+pub fn parse_state(base: &str, get: impl Fn(&str) -> Result<Vec<u8>>) -> Result<StateData> {
+    let meta: StateMeta = parse_json("state/meta.json", &get("state/meta.json")?)?;
+    let dem = Dem::decode(&get("state/dem.bin")?).map_err(|e| format!("state/dem.bin: {e}"))?;
+    let mesh = Geology::decode(&get("state/counties.bin")?)
+        .map_err(|e| format!("state/counties.bin: {e}"))?;
+    let manifest: Manifest = parse_json("manifest.json", &get("manifest.json")?)?;
     let o = meta.origin;
     let mut counties = Vec::new();
     for (u, slug) in mesh.unit_code.iter().enumerate() {
@@ -111,11 +118,20 @@ pub fn load_state(dir: &Path) -> Result<StateData> {
         });
     }
     Ok(StateData {
-        dir: dir.to_path_buf(),
+        base: base.to_string(),
         meta,
         dem: Arc::new(dem),
         counties_mesh: mesh,
         counties,
+    })
+}
+
+/// Read the state data from a processed-data directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_state(dir: &std::path::Path) -> Result<StateData> {
+    parse_state(&dir.to_string_lossy(), |rel| {
+        let p = dir.join(rel);
+        std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
     })
 }
 
@@ -148,39 +164,51 @@ pub struct ColumnData {
     pub var_scale: Vec<f64>,
 }
 
-/// Read a file listed in `meta.json`, checking its size.
-fn package_file(cdir: &Path, slug: &str, meta: &Meta, name: &str) -> Result<Vec<u8>> {
-    let bytes = read(&cdir.join(name))?;
-    if let Some(f) = meta.files.iter().find(|f| f.name == name)
-        && f.size != bytes.len() as u64
-    {
-        return Err(format!(
-            "{slug}/{name} is {} bytes, meta.json says {}",
-            bytes.len(),
-            f.size
-        ));
+/// The files of a county package the app uses (relative to the package
+/// directory), given its `meta.json`. Reference grids and the surface
+/// geology aren't loaded (yet).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn county_files(meta: &Meta) -> Vec<String> {
+    let mut v: Vec<String> = ["dem.bin", "wells.bin", "intervals.bin", "picks.bin"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    for s in &meta.surfaces {
+        v.push(format!("surfaces/{}", s.mean_file));
+        v.push(format!("surfaces/{}", s.sd_file));
     }
-    Ok(bytes)
+    v
 }
 
-fn baked(cdir: &Path, slug: &str, meta: &Meta, file: &str) -> Result<Grid> {
-    let name = format!("surfaces/{file}");
-    let d = Dem::decode(&package_file(cdir, slug, meta, &name)?)
-        .map_err(|e| format!("{slug}/{name}: {e}"))?;
-    d.levels
-        .first()
-        .ok_or_else(|| format!("{slug}/{name} is empty"))?
-        .grid()
-        .map_err(|e| format!("{slug}/{name}: {e}"))
-}
-
-/// Read a county package: metadata, terrain, wells and logs, and the baked
-/// surfaces. File sizes are checked against `meta.json` (the full hashes are
-/// checked by `ingest verify`).
-pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
-    let cdir = dir.join(slug);
-    let meta: Meta = json(&cdir.join("meta.json"))?;
-    let file = |name: &str| package_file(&cdir, slug, &meta, name);
+/// Build a county from its files (`get` takes a path relative to the package).
+/// File sizes are checked against `meta.json` (`ingest verify` checks hashes).
+pub fn parse_county(
+    slug: &str,
+    meta: Meta,
+    get: impl Fn(&str) -> Result<Vec<u8>>,
+) -> Result<CountyData> {
+    let file = |name: &str| -> Result<Vec<u8>> {
+        let bytes = get(name)?;
+        if let Some(f) = meta.files.iter().find(|f| f.name == name)
+            && f.size != bytes.len() as u64
+        {
+            return Err(format!(
+                "{slug}/{name} is {} bytes, meta.json says {}",
+                bytes.len(),
+                f.size
+            ));
+        }
+        Ok(bytes)
+    };
+    let baked = |f: &str| -> Result<Grid> {
+        let name = format!("surfaces/{f}");
+        let d = Dem::decode(&file(&name)?).map_err(|e| format!("{slug}/{name}: {e}"))?;
+        d.levels
+            .first()
+            .ok_or_else(|| format!("{slug}/{name} is empty"))?
+            .grid()
+            .map_err(|e| format!("{slug}/{name}: {e}"))
+    };
     let dem = Dem::decode(&file("dem.bin")?).map_err(|e| format!("{slug}/dem.bin: {e}"))?;
     let wells = Wells::decode(&file("wells.bin")?).map_err(|e| format!("{slug}/wells.bin: {e}"))?;
     let intervals = Intervals::decode(&file("intervals.bin")?)
@@ -188,10 +216,7 @@ pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
     let picks = Picks::decode(&file("picks.bin")?).map_err(|e| format!("{slug}/picks.bin: {e}"))?;
     let surface = |id: &str| -> Result<Option<(Grid, Grid)>> {
         match meta.surfaces.iter().find(|s| s.id == id) {
-            Some(s) => Ok(Some((
-                baked(&cdir, slug, &meta, &s.mean_file)?,
-                baked(&cdir, slug, &meta, &s.sd_file)?,
-            ))),
+            Some(s) => Ok(Some((baked(&s.mean_file)?, baked(&s.sd_file)?))),
             None => Ok(None),
         }
     };
@@ -269,31 +294,62 @@ pub fn load_county(dir: &Path, slug: &str) -> Result<CountyData> {
     })
 }
 
-/// A county package being read in the background.
+/// Read a county package from disk.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_county(base: &str, slug: &str) -> Result<CountyData> {
+    let dir = std::path::Path::new(base).join(slug);
+    let read = |rel: &str| {
+        let p = dir.join(rel);
+        std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let meta: Meta = parse_json(&format!("{slug}/meta.json"), &read("meta.json")?)?;
+    parse_county(slug, meta, read)
+}
+
+/// A county package being loaded: on a thread natively, by async fetches on the web.
 pub struct Pending {
     pub county: usize,
-    rx: std::sync::mpsc::Receiver<Result<CountyData>>,
+    slot: Arc<std::sync::Mutex<Option<Result<CountyData>>>>,
+    /// (files done, files in all), for the progress readout.
+    progress: Arc<std::sync::Mutex<(usize, usize)>>,
 }
 
 impl Pending {
-    pub fn start(dir: &Path, county: usize, slug: &str, ctx: egui::Context) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (dir, slug) = (dir.to_path_buf(), slug.to_string());
-        std::thread::spawn(move || {
-            let _ = tx.send(load_county(&dir, &slug));
-            ctx.request_repaint();
-        });
-        Self { county, rx }
+    pub fn start(base: &str, county: usize, slug: &str, ctx: egui::Context) -> Self {
+        let slot = Arc::new(std::sync::Mutex::new(None));
+        let progress = Arc::new(std::sync::Mutex::new((0, 0)));
+        let (base, slug) = (base.to_string(), slug.to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let s = slot.clone();
+            std::thread::spawn(move || {
+                *s.lock().unwrap() = Some(load_county(&base, &slug));
+                ctx.request_repaint();
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (s, p) = (slot.clone(), progress.clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let r = crate::web::load_county(&base, &slug, p, ctx.clone()).await;
+                *s.lock().unwrap() = Some(r);
+                ctx.request_repaint();
+            });
+        }
+        Self {
+            county,
+            slot,
+            progress,
+        }
     }
 
     pub fn poll(&self) -> Option<Result<CountyData>> {
-        match self.rx.try_recv() {
-            Ok(r) => Some(r),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Some(Err("county loader stopped unexpectedly".into()))
-            }
-        }
+        self.slot.lock().unwrap().take()
+    }
+
+    /// (files done, files in all) once known (web only).
+    pub fn progress(&self) -> (usize, usize) {
+        *self.progress.lock().unwrap()
     }
 }
 
@@ -351,7 +407,7 @@ mod tests {
     /// The real processed data, when it has been built (`ingest build`).
     #[test]
     fn state_package_loads_if_built() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/processed");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/processed");
         if !dir.join("state/meta.json").is_file() {
             eprintln!("no processed state package; skipping");
             return;

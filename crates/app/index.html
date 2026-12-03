@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#1b1b1b" />
+    <meta name="description" content="Draw a line anywhere on a Minnesota county map and see the geology underneath it, built from water-well logs, with its uncertainty." />
+    <title>Minnesota Subsurface Explorer</title>
+
+    <!-- The app (this crate's `subsurface-explorer` binary). -->
+    <link data-trunk rel="rust" href="Cargo.toml" data-bin="subsurface-explorer" data-type="main" data-wasm-opt="z" />
+    <!-- The published data (`ingest publish`), served next to the page as data/. -->
+    <link data-trunk rel="copy-dir" href="../../web/data" />
+
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; overscroll-behavior: none; }
+      #map { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+      #loading {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        padding: 2em; text-align: center;
+        color: #d8d8d8; font: 500 18px system-ui, sans-serif; pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="map"></canvas>
+    <div id="loading">Loading the map of Minnesota…</div>
+  </body>
+</html>
