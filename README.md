@@ -5,6 +5,8 @@ The app builds a geologic cross-section on the fly from tens of thousands of wat
 drilling logs. It shows the glacial sediments, the bedrock formations and the buried valleys
 cut into them, and how confident the model is at each depth.
 
+**[Try it in your browser →](https://iamricky.com/subsurface-explorer/)**
+
 ![Opening Dakota County in the browser, drawing a section and reading it](docs/demo.gif)
 
 > **Status: milestones M0–M8 are done, and 49 of Minnesota's 87 counties are ready to explore.**
@@ -37,7 +39,8 @@ cut into them, and how confident the model is at each depth.
 >   those were left out because too few of their wells reach bedrock for a model; see
 >   [DATA_NOTES §13](docs/DATA_NOTES.md).
 >
-> Public hosting is next. See the [roadmap](#roadmap).
+> - **Live:** the web version is hosted at
+>   [iamricky.com/subsurface-explorer](https://iamricky.com/subsurface-explorer/).
 
 ## What it does
 
@@ -266,7 +269,7 @@ made about it.
       (shaded by its uncertainty) and the wells; orbit, pan and zoom.
 - [x] **More counties.** 49 counties ready: every county with published atlas GIS where enough
       wells reach bedrock.
-- [ ] **Next: public hosting.** The web build is ready:
+- [x] **Public hosting.** Live at [iamricky.com/subsurface-explorer](https://iamricky.com/subsurface-explorer/);
       opening any county downloads 3–20 MB, with terrain detail fetched as you zoom in.
 
 ## Data sources
